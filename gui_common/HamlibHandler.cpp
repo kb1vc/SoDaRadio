@@ -27,6 +27,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include "HamlibHandler.hpp"
+#include <QMutexLocker>
 #include <hamlib/rig.h>
 
 // All the command handling here is according to what I learned from
@@ -122,9 +123,15 @@ void HamlibHandler::sendINVAL(QTcpSocket * socket_p) {
 
 void HamlibHandler::processCommand(const QString & cmd, QTcpSocket * socket_p)
 {
+  // Serialize across listener threads for the duration of a single
+  // rigctld command.  processCommand is the sole entry point for
+  // cmd* methods, so one lock here covers every read/write of
+  // rx_freq / tx_freq / tx_on / modulation / VFO / split_enabled.
+  QMutexLocker locker(&m_lock);
+
   // first chop the current command up into tokens
   // This is eventually going to break, as Qt has deprecated it
-  // in favor of Qt::SkipEmptyParts. 
+  // in favor of Qt::SkipEmptyParts.
   QStringList cmd_list = cmd.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
 
   if (cmd_list.size() == 0) return;
@@ -415,21 +422,24 @@ bool HamlibHandler::cmdQuit(QTextStream & out, QTextStream & in, bool getval)
 
 
 void HamlibHandler::reportRXFreq(double freq) {
-  rx_freq = freq; 
+  QMutexLocker locker(&m_lock);
+  rx_freq = freq;
 }
 
 void HamlibHandler::reportTXFreq(double freq) {
-  tx_freq = freq; 
+  QMutexLocker locker(&m_lock);
+  tx_freq = freq;
 }
 
 void HamlibHandler::reportModulation(int mod_id)
 {
+  QMutexLocker locker(&m_lock);
   modulation = (SoDa::Command::ModulationType) mod_id;
-  
 }
 
-void HamlibHandler::reportTXOn(bool _tx_on) 
+void HamlibHandler::reportTXOn(bool _tx_on)
 {
-  tx_on = _tx_on; 
+  QMutexLocker locker(&m_lock);
+  tx_on = _tx_on;
 }
 }

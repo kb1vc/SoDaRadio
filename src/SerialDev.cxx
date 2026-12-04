@@ -116,23 +116,33 @@ namespace SoDa
 
   bool SerialDev::getString(std::string & str, unsigned int maxlen)
   {
-    (void) maxlen; 
     if(!serial_port_open) return false;
 
+    // Honor the caller-supplied cap.  Previously maxlen was ignored and a
+    // malfunctioning or malicious serial device that never emitted '\n'
+    // could drive str.size() without bound until the process OOM'd.
+    // A zero or absurdly-large value would be meaningless, so clamp.
+    if(maxlen == 0) maxlen = 1024;
+
     str = std::string("");
-    char c; 
-    int itercount = 0; 
+    char c;
+    int itercount = 0;
     while(1) {
       int len;
       c = '\000';
       len = read(port, &c, 1);
       if(len == 1) {
 	switch(c) {
-	case '\r': break; 
+	case '\r': break;
 	case '\n': return true;
-	default: str += c; 
+	default: str += c;
 	}
-	itercount = 0; 
+	if(str.size() >= maxlen) {
+	  std::cerr << SoDa::Format("SerialDev::getString: line exceeded maxlen (%0 bytes) with no newline -- dropping\n")
+	    .addI(maxlen);
+	  return false;
+	}
+	itercount = 0;
       }
       else if(len < 0) {
 	std::cerr << SoDa::Format("read returned %0  errno = %1\n")
@@ -141,10 +151,10 @@ namespace SoDa
       }
       else if(len == 0) {
 	usleep(1000);
-	itercount++; 
+	itercount++;
 	if (itercount > 100000) {
 	  std::cerr << itercount << std::endl;
-	  return false; 
+	  return false;
 	}
       }
     }

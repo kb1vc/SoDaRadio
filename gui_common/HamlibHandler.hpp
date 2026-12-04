@@ -28,6 +28,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include <QObject>
+#include <QMutex>
 #include <QString>
 #include <QTextStream>
 #include <QtNetwork/QtNetwork>
@@ -101,6 +102,16 @@ namespace GUISoDa {
   
   private:
     void initModTables();
-    void initCommandTables();    
+    void initCommandTables();
+
+    // Serializes access to all mutable state read/written by the command
+    // dispatcher (processCommand) and the report* slots.  HamlibServer
+    // spawns one HamlibListener QThread per TCP connection (capped by
+    // HamlibServer::kMaxListeners) and each calls into this one shared
+    // handler via Qt::DirectConnection, so concurrent clients would
+    // otherwise race on rx_freq / tx_freq / tx_on / modulation / VFO
+    // state.  Coarse-grained is fine -- rigctld is a low-rate text
+    // protocol.
+    QMutex m_lock;
   };
 }

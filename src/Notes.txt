@@ -1,0 +1,47 @@
+Notes on tuning.
+
+All radios must implement these methods related to tuning:
+
+rxtx is either SoDa::RXTX::RX or SoDa::RXTX::TX
+
+isLOLocked(rxtx) -- returns true if there are no PLLs in the front-end
+oscillator, or if all PLLs in the front end oscillator have locked.
+
+setLOFreq(freq, rxtx) -- sets the designated front-end oscillator(s)
+(may be just the first oscillator or a combination of the first analog
+PLL and the FPGA's digital synthesizer.
+
+getLOFreq(rxtx) -- returns the current LO frequency.  This might not
+be the same as the frequency that was set.
+
+The RadioControl object itself implements setFreq(freq rxtx). This calls the other
+frequency setting methods.  There is no reason for a subclass of RadioControl to look at
+the command message queue for tuning instructions. In fact, it probably should not.
+
+The only EXTERNAL messages (message arriving from something outside
+the SoDaServer processes, e.g. the GUI) that are necessary are
+RX_TUNE_FREQ TX_TUNE_FREQ and LO_CHECK.  Clients should avoid using
+the lower level messages as they may not have any meaning for some
+radios.
+
+The messages related to tuning:
+
+SET RX_TUNE_FREQ - RadioControl::setFreq(freq,rxtx)  then calls
+setLOFreq and sends SET RX_IF_FREQ to the RX IF unit
+
+SET LO_CHECK - this is used for testing a transverter LO. calls
+setLOFreq(rx) to the LO freq, or sets it back to the last chosen rx
+freq
+
+SET TX_TUNE_FREQ - - RadioControl::setFreq(freq,rxtx)  then calls
+setLOFreq and and sends a SET TX_IF_FREQ to the TX IF unit
+
+GET RX_TUNE_FREQ -- returns sum of the current LO frequency and NCO (IF) Frequency (sent by ctrl)
+GET RX_LO_FREQ -- returns the current LO frequency (sent by ctrl)
+GET RX_IF_FREQ -- returns the IF frequency (sent by RadioRX)
+
+GET TX_TUNE_FREQ -- returns sum of the current LO frequency and NCO (IF) Frequency
+GET TX_LO_FREQ -- returns the current LO frequency
+GET TX_IF_FREQ -- returns the IF frequency (sent by RadioTX)
+
+

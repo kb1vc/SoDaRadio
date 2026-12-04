@@ -505,6 +505,29 @@ namespace SoDa
 	RF_RECORD_STOP,
 
 	/**
+	 * Reset the stored RF-record directory to the empty string.
+	 * `sparm` and the numeric params are ignored.  Must be sent before
+	 * a sequence of RF_RECORD_DIR_APPEND messages so the new directory
+	 * doesn't accumulate on top of a stale one.
+	 *
+	 * Split from RF_RECORD_DIR_APPEND because iparms[0..3], dparms[0..3],
+	 * and sparm live in a union (Command.hxx:818) -- carrying a
+	 * clear-vs-append discriminator in iparms[0] would corrupt the
+	 * first four bytes of sparm.
+	 */
+	RF_RECORD_DIR_CLEAR,
+
+	/**
+	 * Append `sparm` (a NUL-terminated chunk of up to 63 bytes) to the
+	 * stored RF-record directory.  Long paths are sent as a sequence
+	 * of RF_RECORD_DIR_APPEND messages because `sparm` is only 64
+	 * bytes.  The GUI issues one RF_RECORD_DIR_CLEAR followed by zero
+	 * or more RF_RECORD_DIR_APPEND messages before each RF_RECORD_START
+	 * so the server-side directory is current.
+	 */
+	RF_RECORD_DIR_APPEND,
+
+	/**
 	 * Set/Get NBMF squelch level
 	 */
 	NBFM_SQUELCH,
@@ -741,7 +764,13 @@ namespace SoDa
     {
       cmd = cc.cmd;
       target = cc.target;
-      strncpy(sparm, cc.sparm, 64);
+      // sparm is a 64-byte buffer, not a C string -- some targets
+      // (CW_CHAR_SENT) put a single raw byte at sparm[0] and the rest is
+      // whatever.  strncpy stops at the first NUL in the source, which
+      // silently truncated those byte payloads.  memcpy preserves the
+      // whole buffer regardless of interpretation.  Consumers that treat
+      // sparm as a string must bound-check for NUL themselves.
+      memcpy(sparm, cc.sparm, sizeof(sparm));
       dparms[0] = cc.dparms[0];
       dparms[1] = cc.dparms[1];
       dparms[2] = cc.dparms[2];

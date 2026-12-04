@@ -33,6 +33,7 @@
 #include <netdb.h>
 #include <sys/select.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -42,6 +43,51 @@
 #include <SoDa/Format.hxx>
 
 namespace SoDa {
+
+  // Read exactly `nbytes` from `fd` into `ptr`, looping over partial reads.
+  //
+  // AF_UNIX SOCK_STREAM is a byte stream (POSIX), not a message protocol --
+  // we don't get explicit boundaries.  In practice on Linux small writes
+  // come out atomic in a single read, and that's what the surrounding code
+  // has always leaned on.  But "in practice" is not a guarantee, and once
+  // this helper is shared with IPSockets (TCP) partial reads become routine.
+  // So treat mid-frame EAGAIN as "spin, the rest is coming" and first-call
+  // EAGAIN as "nothing is here yet, caller should poll".
+  //
+  // Returns:
+  //   nbytes       -- full frame received.
+  //   0            -- nothing was available on the very first attempt.
+  //   -1           -- hard error, EOF mid-frame, or peer-triggered failure.
+  static int readN(int fd, void * ptr, unsigned int nbytes)
+  {
+    char * bptr = (char *) ptr;
+    unsigned int left = nbytes;
+    while(left > 0) {
+      int ls = read(fd, bptr, left);
+      if(ls > 0) {
+        left -= ls;
+        bptr += ls;
+      }
+      else if(ls == 0) {
+        // Peer closed.  If we hadn't read anything yet, this is just
+        // "nothing here"; otherwise we're mid-frame and sync is lost.
+        return (left == nbytes) ? 0 : -1;
+      }
+      else {
+        if(errno == EWOULDBLOCK || errno == EAGAIN) {
+          // Nothing available at all => caller polls later.
+          if(left == nbytes) return 0;
+          // Mid-frame: the writer has started this frame and will
+          // finish.  Spin until the kernel buffer catches up.
+          continue;
+        }
+        // Real error.
+        return -1;
+      }
+    }
+    return (int) nbytes;
+  }
+
   UD::ServerSocket::ServerSocket(const std::string & path)
   {
     int stat; 
@@ -77,8 +123,33 @@ namespace SoDa {
     }
     memcpy(server_address.sun_path, path.c_str(), path.size());
     server_address.sun_path[path.size()] = '\0';
+
+    // Defense in depth before the unlink/bind sequence: if something
+    // already occupies this path, refuse to touch it unless it's a
+    // socket we own.  With the default server_sock_basename now living
+    // in a 0700 per-user directory (see Params::Params), reaching this
+    // branch with an attacker-planted file requires a compromise of the
+    // owning account -- but the check is cheap and protects anyone who
+    // overrode --uds_name to a less-private location.
+    {
+      struct stat st;
+      if(lstat(path.c_str(), &st) == 0) {
+        if(!S_ISSOCK(st.st_mode)) {
+          std::cerr << "UD::ServerSocket: refusing to unlink non-socket at ["
+                    << path << "] -- aborting" << std::endl;
+          exit(-1);
+        }
+        if(st.st_uid != getuid()) {
+          std::cerr << "UD::ServerSocket: refusing to unlink socket owned "
+                    << "by uid " << st.st_uid << " at [" << path
+                    << "] -- aborting" << std::endl;
+          exit(-1);
+        }
+      }
+      // else ENOENT (or other) -- unlink below will do its usual thing.
+    }
     unlink(path.c_str());
-    int len = sizeof(server_address); // strlen(server_address.sun_path) + sizeof(server_address.sun_family); 
+    int len = sizeof(server_address); // strlen(server_address.sun_path) + sizeof(server_address.sun_family);
 
     mailbox_pathname = path; 
 
@@ -230,18 +301,31 @@ namespace SoDa {
     int left = size; 
 
     if(len_prefix) {
-      stat = read(conn_socket, &rsize, sizeof(unsigned int));
-      if(stat <= 0) {
-	if((errno == EWOULDBLOCK) || (errno == EAGAIN)) {
-	  //      std::cerr << ">>>" << std::endl; 
-	  return 0; 
-	}
-	else {
-	  perror("Oops -- UD::NetSocket::get -- "); 
-	  return stat;
-	}
+      // Read the whole 4-byte length prefix before interpreting it.  The
+      // old code used a single read() and just checked <= 0, which could
+      // return with a partial rsize (1-3 bytes received, the rest stack
+      // garbage) and then feed the garbage to the data read.  readN
+      // treats first-call EAGAIN as "nothing yet, come back later" and
+      // mid-prefix EAGAIN as "spin until the rest arrives".
+      int ls = readN(conn_socket, &rsize, sizeof(unsigned int));
+      if(ls == 0) return 0;
+      if(ls < 0) {
+        perror("UD::NetSocket::get -- length prefix read failed");
+        return -1;
       }
 
+      // `rsize` is attacker-controlled -- it comes straight off the wire.
+      // The only caller of length-prefixed get() sends fixed-size Command
+      // structs, so any size != `size` is a protocol violation.  Reject
+      // without draining: a peer that claimed a huge rsize and then stopped
+      // writing could otherwise park us in the drain loop below forever.
+      // Caller treats a negative return as a hard socket failure and will
+      // tear the connection down.
+      if(rsize != size) {
+	std::cerr << "UD::NetSocket::get: oversized/undersized frame "
+		  << rsize << " (expected " << size << ") -- dropping\n";
+	return -1;
+      }
       left = rsize;
     }
 
@@ -275,27 +359,8 @@ namespace SoDa {
 	ret_size += ls;
       }
     }
-  
-    if(rsize > size) {
-      char dmy[100];
-      unsigned int left = rsize - size;
-      while(left != 0) {
-	int ls; 
-	ls = read(conn_socket, dmy, (left > 100) ? 100 : left);
-	if(ls < 0) {
-	  if((errno == EWOULDBLOCK) || (errno == EAGAIN)) {
-	    continue; 
-	  }
-	  else {
-	    perror("Ooops -- read buffer continued");
-	    return ls;
-	  }
-	}
-	left -= ls; 
-      }
-    }
 
-    return ret_size; 
+    return ret_size;
 
   }
 }

@@ -40,6 +40,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QPushButton>
 #include <QTextBrowser>
@@ -179,9 +180,23 @@ MainWindow::MainWindow(QWidget *parent, SoDa::GuiParams & params) :
 	  radio_listener, SLOT(recordRF(int)));
 #endif
 
+  // Recording directory: one user-visible choice shared by the audio
+  // (FLAC) recorder and the server-side IF recorder.  MainWindow owns
+  // the string (persisted via QSettings) and pushes it to both
+  // consumers; neither consumer touches QSettings or the dialog.
   connect(ui->recDir_btn, &QPushButton::clicked,
 	  [=]() {
-	    audio_listener->getRec()->getRecDirectory(this); 
+	    QString start_dir = settings_p->value("SoDaRadio/RecordDir",
+	                                          QString("./")).toString();
+	    QString dir = QFileDialog::getExistingDirectory(this,
+	      tr("Select Recording Directory"),
+	      start_dir,
+	      QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+	    if (!dir.isNull() && !dir.isEmpty()) {
+	      settings_p->setValue("SoDaRadio/RecordDir", dir);
+	      audio_listener->getRec()->setRecordDirectory(dir);
+	      radio_listener->setRecordDirectory(dir);
+	    }
 	  });
 
   
@@ -198,15 +213,27 @@ MainWindow::MainWindow(QWidget *parent, SoDa::GuiParams & params) :
     : radio_name.toUpper() + QString("_SoDaRadioQT");
   settings_p = new QSettings("kb1vc.org", settings_app, this);
 
-  current_band_selector = ui->bandSel_cb->currentText(); 
+  current_band_selector = ui->bandSel_cb->currentText();
   auto_bandswitch_target = QString("");
 
-  qDebug().noquote() << QString("About to init radio_listener");  
+  qDebug().noquote() << QString("About to init radio_listener");
   radio_listener->init();
   qDebug().noquote() << QString("About to start radio_listener");
   radio_listener->start();
-  
-  qDebug().noquote() << QString("About to init audo_listener");        
+
+  // Push the persisted recording directory now that the command UDS is
+  // connected.  Must happen AFTER radio_listener->init() -- calling it
+  // earlier would hand the chunked RF_RECORD_DIR messages to a socket
+  // that hasn't been connectToServer()'d yet and they'd be dropped.
+  // Default "./" falls through to the server's CWD on open.
+  {
+    QString rec_dir = settings_p->value("SoDaRadio/RecordDir",
+                                        QString("./")).toString();
+    audio_listener->getRec()->setRecordDirectory(rec_dir);
+    radio_listener->setRecordDirectory(rec_dir);
+  }
+
+  qDebug().noquote() << QString("About to init audo_listener");
   audio_listener->init();
   if(ui->audioOut_cb->count() > 0) {
     audio_listener->getRX()->setRXDevice(

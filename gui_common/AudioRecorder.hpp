@@ -28,6 +28,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 
 #include <QThread>
+#include <QMutex>
 #include <QString>
 #include <QWidget>
 #include <FLAC/stream_encoder.h>
@@ -45,7 +46,10 @@ namespace GUISoDa {
     ~AudioRecorder();
 
   public slots:
-    void getRecDirectory(QWidget * par);
+    // Owned by MainWindow (which reads/writes QSettings); push-only
+    // from here.  Used as the parent directory of the auto-generated
+    // SoDaAF_<timestamp>.flac filename.
+    void setRecordDirectory(const QString & dir);
 
     // Buffer audio continuously; flush to file when recording is active.
     void saveData(float * buf, qint64 len);
@@ -64,5 +68,17 @@ namespace GUISoDa {
     int     sample_rate;
 
     SoDa::CircularBuffer<float> * rec_buffer;
+
+    // Serializes access to flac_encoder, rec_buffer, and record_directory.
+    // record() runs on the GUI thread; saveData() runs on the audio thread
+    // (producer).  Without the lock, record(false) could delete the
+    // encoder (finalizeFlacFile) between saveData's null check and
+    // writeSamples' FLAC__stream_encoder_process_interleaved call -- a
+    // use-after-free on a live-encoding C handle.  The three entry-point
+    // slots (record, saveData, setRecordDirectory) hold the lock for
+    // their duration; the protected helpers (openFlacFile,
+    // finalizeFlacFile, writeSamples) assume it is already held by
+    // their caller.
+    QMutex m_lock;
   };
 }
