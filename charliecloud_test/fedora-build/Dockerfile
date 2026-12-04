@@ -43,7 +43,8 @@ RUN dnf -y update && \
         libxml2-devel \
         flex \
         bison && \
-    dnf clean all
+    dnf clean all && \
+    rm -rf /var/cache/libdnf5 /var/cache/dnf
 
 # Pre-create bind-mount points (charliecloud requires them to exist).
 # /build receives the host scratch dir (and holds the clone + build tree);

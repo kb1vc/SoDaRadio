@@ -47,7 +47,7 @@ trap 'rm -f "$TMPDF"' EXIT
 # Step 1: Build minimal base image (cached after first run).
 cat >"$TMPDF" <<DOCKERFILE
 FROM fedora:${FEDORA_VERSION}
-RUN dnf -y update && dnf clean all
+RUN dnf -y update && dnf clean all && rm -rf /var/cache/libdnf5 /var/cache/dnf
 DOCKERFILE
 
 echo "=== [1/5] Building fresh Fedora base image ==="
