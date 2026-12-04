@@ -28,7 +28,7 @@
 
 #include "AudioRecorder.hpp"
 #include <QDateTime>
-#include <QFileDialog>
+#include <QMutexLocker>
 #include <algorithm>
 #include <vector>
 
@@ -91,6 +91,7 @@ namespace GUISoDa {
 
   void AudioRecorder::record(bool on)
   {
+    QMutexLocker locker(&m_lock);
     // Always close any open file first.
     finalizeFlacFile();
 
@@ -109,6 +110,7 @@ namespace GUISoDa {
 
   void AudioRecorder::saveData(float * buf, qint64 len)
   {
+    QMutexLocker locker(&m_lock);
     if (flac_encoder) {
       // First buffer after record() — flush the pre-record circular buffer.
       if (rec_buffer->numElements() != 0) {
@@ -124,13 +126,9 @@ namespace GUISoDa {
     }
   }
 
-  void AudioRecorder::getRecDirectory(QWidget * par)
+  void AudioRecorder::setRecordDirectory(const QString & dir)
   {
-    QString dir = QFileDialog::getExistingDirectory(par,
-      tr("Select Recording Directory"),
-      record_directory,
-      QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
-    if (!dir.isNull() && !dir.isEmpty())
-      record_directory = dir;
+    QMutexLocker locker(&m_lock);
+    record_directory = dir;
   }
 }

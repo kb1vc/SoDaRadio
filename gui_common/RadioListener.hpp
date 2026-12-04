@@ -124,7 +124,13 @@ namespace GUISoDa {
     void setCarrier(bool on);    
 
     void recordRF(int checkbox_state);
-    
+
+    // Owned by MainWindow (which reads/writes QSettings); push-only
+    // from here.  Stored locally and chunked over to the server as
+    // RF_RECORD_DIR_CLEAR + RF_RECORD_DIR_APPEND... both now and
+    // again right before each RF_RECORD_START.
+    void setRecordDirectory(const QString & dir);
+
     void sendCW(const QString & txt);
     void clearCWBuffer();
   
@@ -145,11 +151,24 @@ namespace GUISoDa {
 
     bool handleREP(const SoDa::Command & cmd);
     bool handleSET(const SoDa::Command & cmd);
-    bool handleGET(const SoDa::Command & cmd); 
+    bool handleGET(const SoDa::Command & cmd);
+
+    // Chunks rf_record_dir across the socket to the server as one
+    // RF_RECORD_DIR(iparms[0]=0) (clear) followed by one
+    // RF_RECORD_DIR(iparms[0]=1, sparm=<63-byte chunk>) per chunk.
+    // Safe to call before the socket is up (the underlying put()
+    // just drops the write); callers rely on MainWindow calling this
+    // again after init() and recordRF() calling it before each start.
+    void sendRecordDirectory();
 
     /// gain range from min to max (reported by radio)
     double tx_gain_min;
     double tx_gain_max;
+
+    /// Current record directory, as set by MainWindow.  Chunked to the
+    /// server via RF_RECORD_DIR commands just before each
+    /// RF_RECORD_START.  Empty means "server-side default (CWD)".
+    QString rf_record_dir;
     
   private:
     void setupSpectrumBuffer(double cfreq, double span, long buflen);

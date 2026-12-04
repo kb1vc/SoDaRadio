@@ -132,6 +132,12 @@ namespace SoDa {
     CmdMBox::Subscription cmd_subs; ///< mailbox subscription ID for command stream
 
     std::ofstream ostr; ///< raw (binary) output stream.
-    bool write_stream_on; ///< when true, write each incoming buffer to the output stream. 
+    bool write_stream_on; ///< when true, write each incoming buffer to the output stream.
+
+    /// Directory into which relative RF_RECORD_START filenames are
+    /// resolved.  Built up from one RF_RECORD_DIR_CLEAR followed by
+    /// zero or more RF_RECORD_DIR_APPEND commands.  Empty means
+    /// "resolve relative filenames against the server's CWD".
+    std::string record_dir;
   };
 }

@@ -137,34 +137,108 @@ void GUISoDa::LogTable::recordChange(int r, int c)
 
 void GUISoDa::LogTable::readLogReport(const QString & fname)
 {
-  // load the table from the input stream. 
+  // Loads a `.soda_log` file written by writeLogReport.  Format is one
+  // record per line: `<row>:<col>:<text>`.  Users can hand this file
+  // around, so the parser treats its input as untrusted -- a malformed
+  // or deliberately crafted file must not OOM, hang, or crash the GUI.
+  //
+  // Caps:
+  //  * kMaxLines bounds total work per load.  A legitimate ham-radio
+  //    contact log of this age shouldn't come close.
+  //  * kMaxRow bounds the absolute row index we're willing to grow the
+  //    table to.  Each row costs ~hundreds of bytes in Qt, so an
+  //    uncapped parser faced with "9999999999:0:x" times N lines could
+  //    push GUI memory into the GB range.
+  static constexpr int kMaxLines = 100000;
+  static constexpr int kMaxRow   = 1000000;
+
   qDebug().noquote() << QString("Reading log file [%1]").arg(fname);
   QFile infile(fname);
 
   if(!infile.open(QFile::ReadOnly)) {
     QMessageBox::information(this, tr("Unable to open file for reading"),
 			     infile.errorString());
-    return; 
+    return;
   }
 
   QString lbuf;
-  QTextStream instr(&infile); 
-  int row_start = next_used_row; 
-  int max_row = -1; 
+  QTextStream instr(&infile);
+  int row_start = next_used_row;
+  int max_row = -1;
+  int line_num = 0;
+  int bad_lines = 0;
+  bool truncated = false;
+  const int col_count = columnCount();
+
   while(!(lbuf = instr.readLine()).isNull()) {
+    if(++line_num > kMaxLines) {
+      truncated = true;
+      break;
+    }
+
+    // Find the two colon separators.  indexOf() returns -1 on miss;
+    // the old code fed -1 straight into mid() and toInt() with
+    // confusing results (entire line parsed as row, col defaulted to
+    // 0 silently), so reject up front.
     int co0 = lbuf.indexOf(':');
-    int co1 = lbuf.indexOf(':',co0+1);
-    
-    // strip out row, col.
-    int row = lbuf.mid(0,co0).toInt() + row_start;
-    int col = lbuf.mid(co0+1,co1 - (co0+1)).toInt();    
-    QString val = lbuf.mid(co1+1); 
+    int co1 = (co0 >= 0) ? lbuf.indexOf(':', co0 + 1) : -1;
+    if(co0 < 0 || co1 < 0) {
+      ++bad_lines;
+      continue;
+    }
+
+    // QString::toInt(&ok) tells us whether the field actually parsed;
+    // the old code used the no-ok overload which returns 0 on failure
+    // and gives garbage input the same interpretation as "0:0:...".
+    bool row_ok = false, col_ok = false;
+    int parsed_row = lbuf.mid(0, co0).toInt(&row_ok);
+    int parsed_col = lbuf.mid(co0 + 1, co1 - (co0 + 1)).toInt(&col_ok);
+    if(!row_ok || !col_ok) {
+      ++bad_lines;
+      continue;
+    }
+
+    if(parsed_row < 0 || parsed_col < 0 || parsed_col >= col_count) {
+      ++bad_lines;
+      continue;
+    }
+
+    // Do the row offset arithmetic in 64 bits to avoid signed overflow
+    // when row_start has been bumped up by prior loads.
+    qint64 abs_row_64 = static_cast<qint64>(parsed_row) + row_start;
+    if(abs_row_64 < 0 || abs_row_64 > kMaxRow) {
+      ++bad_lines;
+      continue;
+    }
+    int row = static_cast<int>(abs_row_64);
+    int col = parsed_col;
+
+    QString val = lbuf.mid(co1 + 1);
     if((row + 10) > rowCount()) setRowCount(rowCount() + 20);
     setItem(row, col, new QTableWidgetItem(val));
-    if(row > max_row) max_row = row; 
+    if(row > max_row) max_row = row;
   }
-  next_used_row = max_row + 1; 
+
+  // Only advance next_used_row if we actually placed any rows -- a file
+  // consisting entirely of bad lines shouldn't shift the baseline.
+  if(max_row >= 0) {
+    next_used_row = max_row + 1;
+  }
   infile.close();
+
+  if(truncated || bad_lines > 0) {
+    QString msg;
+    if(truncated) {
+      msg = tr("Log file [%1] exceeded the %2-line cap and was truncated.")
+              .arg(fname).arg(kMaxLines);
+      if(bad_lines > 0) msg += QString("\n");
+    }
+    if(bad_lines > 0) {
+      msg += tr("Skipped %1 malformed line(s) in [%2].")
+               .arg(bad_lines).arg(fname);
+    }
+    QMessageBox::warning(this, tr("Log file had problems"), msg);
+  }
 }
 
 void GUISoDa::LogTable::readLogReportDlg()

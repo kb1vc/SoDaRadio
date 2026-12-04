@@ -29,8 +29,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #ifndef SODA_HAMLIB_SERVER_HEADER
 #define SODA_HAMLIB_SERVER_HEADER
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QtNetwork/QtNetwork>
+#include <cstddef>
 #include <iostream>
 #include <errno.h>
 #include "HamlibListener.hpp"
@@ -66,9 +68,21 @@ namespace GUISoDa {
     void incomingConnection(qintptr desc);
     int port_num;
 
-    HamlibHandler * handler_p; 
+    HamlibHandler * handler_p;
 
-    std::list<HamlibListener *> listener_list;
+    // Guarded pointers: when a HamlibListener finishes it deleteLater()'s
+    // itself (see HamlibServer.cpp).  Holding raw pointers here left the
+    // list full of dangling entries that ~HamlibServer dereferenced
+    // through wait(), and that incomingConnection() would need to prune
+    // before enforcing the cap.  QPointer zeroes itself on object
+    // destruction, so isNull() tells us the entry is safe to drop.
+    std::list<QPointer<HamlibListener>> listener_list;
+
+    // Cap on concurrent rigctld clients.  rigctld traffic is usually
+    // one-client-at-a-time; 8 is far above any legitimate load, and
+    // prevents a loopback peer from exhausting threads/sockets by
+    // opening connections in a loop.
+    static constexpr std::size_t kMaxListeners = 8;
   };
 }
 #endif

@@ -112,12 +112,14 @@ include(GNUInstallDirs)
 #  - Reduced UHD version requirement to 4.6 to accommodate Ubuntu 24.04
 #  - Reduced debug stream-to-console noise that was particularly noxious
 #    with Unbuntu.
-# 12.8.0 - Changes to support a port to MacOS.  Mostly work on making the code
+# 12.7.1 - Improved error handling and better checking of command line input
+# 12.8.0 - Closed a few vulnerabilities. Fixed directory choser for recordings
+# 12.9.0 - Changes to support a port to MacOS.  Mostly work on making the code
 # behave with llvm. But there are changes to deal with the differences between
 # MacOS and linux when it comes to configuration files and process control.
 # See the commit message. 
 SET(SoDaRadio_VERSION_MAJOR 12)
-SET(SoDaRadio_VERSION_MINOR 8)
+SET(SoDaRadio_VERSION_MINOR 9)
 SET(SoDaRadio_VERSION_PATCH 0)
 SET(SoDaRadio_VERSION "${SoDaRadio_VERSION_MAJOR}.${SoDaRadio_VERSION_MINOR}.${SoDaRadio_VERSION_PATCH}")
 

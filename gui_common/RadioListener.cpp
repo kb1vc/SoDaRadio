@@ -375,9 +375,49 @@ void RadioListener::setPTT(bool on, bool full_duplex)
   put(SoDa::Command(SoDa::Command::SET, SoDa::Command::TX_STATE, tx_state, full_duplex), __PRETTY_FUNCTION__);
 }
 
+void RadioListener::setRecordDirectory(const QString & dir)
+{
+  rf_record_dir = dir;
+  // Push now so the server reflects the GUI's current pick as early
+  // as possible.  This may be a no-op at startup if MainWindow calls
+  // us before radio_listener->init() has connected the UDS; that's
+  // why recordRF() also calls sendRecordDirectory() just before each
+  // RF_RECORD_START (belt-and-suspenders).
+  sendRecordDirectory();
+}
+
+void RadioListener::sendRecordDirectory()
+{
+  // sparm is a 64-byte buffer including the NUL that the Command
+  // string ctor writes, so each chunk carries at most 63 UTF-8 bytes.
+  // First RF_RECORD_DIR_CLEAR, then one RF_RECORD_DIR_APPEND per
+  // chunk.  Server side (IFRecorder::execSetCommand) stitches the
+  // chunks back together into record_dir.
+  //
+  // Two separate targets (rather than one target with an in-band
+  // clear/append discriminator) is deliberate: iparms, dparms, and
+  // sparm share storage in Command via a union (Command.hxx:818),
+  // so any attempt to carry a flag in iparms[0] would corrupt the
+  // first four bytes of sparm.
+  put(SoDa::Command(SoDa::Command::SET, SoDa::Command::RF_RECORD_DIR_CLEAR),
+      __PRETTY_FUNCTION__);
+  QByteArray dir_bytes = rf_record_dir.toUtf8();
+  const int kChunkMax = 63;
+  for(int i = 0; i < dir_bytes.size(); i += kChunkMax) {
+    QByteArray chunk = dir_bytes.mid(i, kChunkMax);
+    put(SoDa::Command(SoDa::Command::SET, SoDa::Command::RF_RECORD_DIR_APPEND,
+                      chunk.constData()),
+        __PRETTY_FUNCTION__);
+  }
+}
+
 void RadioListener::recordRF(int checkbox_state)
 {
   if(checkbox_state == Qt::Checked) {
+    // Re-push the directory just before starting so the server picks
+    // up the current GUI-side value even if the startup push landed
+    // before the UDS was connected.  Cheap; rigctld-level overhead.
+    sendRecordDirectory();
     QString fname = QString("SoDaRF_%1.cf").arg(QDateTime::currentDateTime().toString("dd_MM_yy_HH_MM_ss"));
     put(SoDa::Command(SoDa::Command::SET, SoDa::Command::RF_RECORD_START, fname.toStdString()), __PRETTY_FUNCTION__);
   }

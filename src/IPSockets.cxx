@@ -41,6 +41,47 @@
 #include <errno.h>
 #include <strings.h>
 
+namespace {
+  // Read exactly `nbytes` from `fd` into `ptr`, looping over partial reads.
+  //
+  // Unlike AF_UNIX SOCK_STREAM (which on Linux delivers small writes as
+  // atomic chunks in practice), TCP really does split, merge, and chunk
+  // data arbitrarily -- Nagle merges small writes, MSS splits big ones,
+  // receiver reads in whatever size the kernel feels like.  The old code
+  // was a single read() for the 4-byte length prefix and would happily
+  // proceed with 1-3 bytes of length + stack garbage.  readN treats
+  // first-call EAGAIN as "nothing yet, come back later" and mid-prefix
+  // EAGAIN as "spin until the rest arrives".
+  //
+  // Returns:
+  //   nbytes -- full frame received.
+  //   0      -- nothing was available on the very first attempt.
+  //   -1     -- hard error, EOF mid-frame, or peer-triggered failure.
+  int readN(int fd, void * ptr, unsigned int nbytes)
+  {
+    char * bptr = (char *) ptr;
+    unsigned int left = nbytes;
+    while(left > 0) {
+      int ls = read(fd, bptr, left);
+      if(ls > 0) {
+        left -= ls;
+        bptr += ls;
+      }
+      else if(ls == 0) {
+        return (left == nbytes) ? 0 : -1;
+      }
+      else {
+        if(errno == EWOULDBLOCK || errno == EAGAIN) {
+          if(left == nbytes) return 0;
+          continue;
+        }
+        return -1;
+      }
+    }
+    return (int) nbytes;
+  }
+}
+
 SoDa::IP::ServerSocket::ServerSocket(int portnum, TransportType transport)
 {
   int stat; 
@@ -60,10 +101,15 @@ SoDa::IP::ServerSocket::ServerSocket(int portnum, TransportType transport)
   int x = fcntl(server_socket, F_GETFL, 0);
   fcntl(server_socket, F_SETFL, x | O_NONBLOCK);
   
-  // setup the server address
+  // setup the server address.  Bind to the loopback address only -- SoDa's
+  // in-tree code does not instantiate IP::ServerSocket today (the live
+  // command path uses UD::ServerSocket), but if this class gets wired up
+  // later we want it to start out local-only rather than exposing an
+  // unauthenticated command port on every interface.  A future "allow
+  // external connections" flag should be an opt-in, not the default.
   bzero((char*) &server_address, sizeof(server_address));
   server_address.sin_family = AF_INET;
-  server_address.sin_addr.s_addr = INADDR_ANY;
+  server_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   server_address.sin_port = htons(portnum);
 
   // now bind it
@@ -177,60 +223,44 @@ int SoDa::IP::NetSocket::put(const void * ptr, unsigned int size)
 
 int SoDa::IP::NetSocket::get(void * ptr, unsigned int size)
 {
-  int stat;
   unsigned int rsize;
 
-  stat = read(conn_socket, &rsize, sizeof(unsigned int));
-  if(stat <= 0) {
-    if((errno == EWOULDBLOCK) || (errno == EAGAIN)) {
-      //      std::cerr << ">>>" << std::endl; 
-      return 0; 
-    }
-    else {
-      perror("Oops -- SoDa::IP::NetSocket::get -- "); 
-      return stat;
-    }
+  // Read the whole 4-byte length prefix.  TCP will happily deliver this
+  // across multiple reads; the old single-read code would run with a
+  // partial rsize assembled from on-the-wire bytes plus stack garbage.
+  int ls = readN(conn_socket, &rsize, sizeof(unsigned int));
+  if(ls == 0) return 0;
+  if(ls < 0) {
+    perror("SoDa::IP::NetSocket::get -- length prefix read failed");
+    return -1;
   }
 
-  int left = rsize;
-  char * bptr = (char*) ptr; 
-  while(left > 0) {
-    int ls = read(conn_socket, bptr, left);
-    if(ls < 0) {
-      if((errno == EWOULDBLOCK) || (errno == EAGAIN)) {
-	continue; 
-      }
-      else {
-	perror("Ooops -- read buffer continued");
-	return ls;
-      }
-    }
-    else {
-	left -= ls;
-	bptr += ls; 
-    }
-  }
-  
-  if(rsize > size) {
-    char dmy[100];
-    unsigned int left = rsize - size;
-    while(left != 0) {
-      int ls; 
-      ls = read(conn_socket, dmy, (left > 100) ? 100 : left);
-      if(ls < 0) {
-	if((errno == EWOULDBLOCK) || (errno == EAGAIN)) {
-	  continue; 
-	}
-	else {
-	  perror("Ooops -- read buffer continued");
-	  return ls;
-	}
-      }
-      left -= ls; 
-    }
+  // `rsize` is attacker-controlled.  The original code used it as the read
+  // length for `ptr` (which is `size` bytes), so a peer claiming rsize > size
+  // overflowed the caller's buffer.  The old "discard excess" loop also lets
+  // a peer who claims a huge rsize and then stops writing park us in a read
+  // loop (or EAGAIN busy-spin on a nonblocking fd) forever.  Protocol
+  // violation == drop: caller treats a negative return as a hard failure.
+  if(rsize != size) {
+    std::cerr << "IP::NetSocket::get: oversized/undersized frame "
+              << rsize << " (expected " << size << ") -- dropping\n";
+    return -1;
   }
 
-  return size; 
+  // Payload.  readN handles both the partial-read loop and the mid-frame
+  // EAGAIN spin.  Hard error / torn-frame EOF both show up as -1.
+  ls = readN(conn_socket, ptr, size);
+  if(ls < 0) {
+    perror("SoDa::IP::NetSocket::get -- payload read failed");
+    return -1;
+  }
+  // readN only returns 0 when nothing was available on the very first
+  // attempt; here we already consumed a length prefix, so the writer is
+  // committed to sending `size` bytes.  A 0 at this point means the peer
+  // closed between prefix and body -- treat as torn frame.
+  if(ls == 0) return -1;
+
+  return size;
 
 }
 
