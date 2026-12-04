@@ -197,7 +197,7 @@ protected:
 
   
 private:
-  void closeEvent(QCloseEvent * event) {
+  void closeEvent(QCloseEvent * event) override {
     radio_listener->closeRadio();
     event->accept();
   }

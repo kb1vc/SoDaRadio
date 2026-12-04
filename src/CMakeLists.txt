@@ -14,8 +14,10 @@ endif()
 set(SoDaServer_SRCS
     Params.cxx
     SoDaServer.cxx
+    ParentWatch_${SODA_PLATFORM}.cxx
     SoDaBase.cxx
     SoDaThread.cxx
+    ThreadID_${SODA_PLATFORM}.cxx
     SoDaThreadRegistry.cxx    
     CWTX.cxx
     BaseBandRX.cxx
@@ -107,6 +109,7 @@ install(TARGETS SoDaServer DESTINATION bin)
 set(simple_acc_SRCS
 SimpleAccessory.cxx
 SoDaThread.cxx
+ThreadID_${SODA_PLATFORM}.cxx
 SoDaBase.cxx
 Debug.cxx
 SoDaThreadRegistry.cxx
@@ -126,6 +129,7 @@ target_include_directories(accessory PRIVATE
 set(comm_mon_SRCS
 CommandMonitor.cxx
 SoDaThread.cxx
+ThreadID_${SODA_PLATFORM}.cxx
 SoDaBase.cxx
 Debug.cxx
 SoDaThreadRegistry.cxx
@@ -135,6 +139,14 @@ add_library(CommandMonitor SHARED ${comm_mon_SRCS})
 # Same rationale as accessory above: headers only, no link.
 target_include_directories(CommandMonitor PRIVATE
   $<TARGET_PROPERTY:SoDaUtils::sodautils,INTERFACE_INCLUDE_DIRECTORIES>)
+
+# Linux lets a shared library leave symbols undefined until load time;
+# the macOS linker does not unless told to.  The loadable modules get
+# their sodautils symbols from SoDaServer when dlopen()ed (see above).
+IF(MACOSX)
+  set_target_properties(accessory CommandMonitor PROPERTIES
+    LINK_FLAGS "-undefined dynamic_lookup")
+ENDIF()
 
 
 

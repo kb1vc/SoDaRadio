@@ -1,4 +1,5 @@
 #include "SoDaThread.hxx"
+#include "ThreadID.hxx"
 #include "SoDaThreadRegistry.hxx"
 #include "Command.hxx"
 #include "Debug.hxx"
@@ -49,9 +50,7 @@ void SoDa::Thread::execCommand(CommandPtr cmd)
 }
 
 uint32_t SoDa::Thread::getID() {
-  pthread_t tid = pthread_self();
-  //  pid_t pid = syscall(SYS_gettid);
-  return tid; 
+  return SoDa::currentThreadID();
 }
 void  SoDa::Thread::outerRun() {
   

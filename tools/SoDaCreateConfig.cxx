@@ -31,11 +31,20 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  *
  * @brief Generate a fresh SoDaRadio band-map configuration file.
  *
- * Writes a QSettings INI file in the format SoDaRadio's MainWindow expects
- * (Bands array under the Radio group), named <MODEL>_SoDaRadioQT.conf
- * in the current working directory.  Move the result to
- * ~/.config/kb1vc.org/ to have it picked up by
- * 'SoDaRadio --radio <model_name>'.
+ * Writes a QSettings file in the format SoDaRadio's MainWindow expects
+ * (Bands array under the Radio group) in the current working directory.
+ *
+ * --format linux (the default on Linux) writes an INI file named
+ *   <MODEL>_SoDaRadioQT.conf.  Move it to ~/.config/kb1vc.org/ to have
+ *   it picked up by 'SoDaRadio --radio <model_name>'.
+ *
+ * --format mac (the default on macOS) writes the property list that
+ *   QSettings uses natively on macOS, named
+ *   org.kb1vc.<MODEL>_SoDaRadioQT.plist.  Install it with
+ *     defaults import org.kb1vc.<MODEL>_SoDaRadioQT <file>.plist
+ *   (copying it into ~/Library/Preferences directly can be ignored
+ *   because macOS caches preferences in cfprefsd).  Only available
+ *   when SoDaCreateConfig is built on macOS.
  *
  * If the target already exists the new file is written with a ".new"
  * suffix and the user is warned so the existing file is preserved.
@@ -48,6 +57,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <SoDa/Options.hxx>
 #include <SoDa/Format.hxx>
+#include "ConfigFormat.hxx"
 
 #include <QSettings>
 #include <QFile>
@@ -95,9 +105,14 @@ namespace {
   // (QSettings("kb1vc.org", model_name.toUpper() + "_SoDaRadioQT")); the
   // user can move the resulting file to ~/.config/kb1vc.org/ to have it
   // picked up by 'SoDaRadio --radio <model_name>'.
-  QString defaultConfigPath(const std::string & model_name)
+  QString defaultConfigPath(const std::string & model_name, bool mac_format)
   {
     QString model = QString::fromStdString(model_name).toUpper();
+    if (mac_format) {
+      // QSettings("kb1vc.org", app) on macOS reads the preferences domain
+      // org.kb1vc.<app> (organization domain reversed).
+      return QStringLiteral("org.kb1vc.") + model + QStringLiteral("_SoDaRadioQT.plist");
+    }
     return model + QStringLiteral("_SoDaRadioQT.conf");
   }
 
@@ -174,6 +189,10 @@ int main(int argc, char ** argv)
     "down-converter LO frequency in MHz (pair with --low-limit)");
   cmd.add<double>(&ll_freq, "low-limit", 'h', 0.0,
     "bands whose low edge is above this MHz get the up-converter LO");
+  std::string format_name = SoDaCreateConfigPlatform::defaultFormat();
+  cmd.add<std::string>(&format_name, "format", 'f', format_name,
+    "output format: 'linux' (INI .conf for ~/.config/kb1vc.org) or "
+    "'mac' (plist for macOS preferences; macOS builds only)");
   bool help_flag;
   cmd.addP(&help_flag, "help", 'H', "Print this help message");
   cmd.addInfo(R"(
@@ -230,8 +249,24 @@ the HF band to 125 to 155 MHz at the Pluto's RX port.
   bool have_dcon = dcon_p && ll_p;
   bool have_ucon = ucon_p && hl_p;
 
+  bool mac_format;
+  if (format_name == "mac") {
+    mac_format = true;
+  } else if (format_name == "linux") {
+    mac_format = false;
+  } else {
+    std::cerr << SoDa::Format("Error: unknown --format [%0]; use 'linux' or 'mac'.\n")
+                    .addS(format_name);
+    return 1;
+  }
+  if (mac_format && !SoDaCreateConfigPlatform::macFormatSupported()) {
+    std::cerr << "Error: --format mac is only supported when SoDaCreateConfig "
+                 "is built on macOS.\n";
+    return 1;
+  }
+
   // Compute the target path and decide whether to write a .new variant.
-  QString target_path = defaultConfigPath(model_name);
+  QString target_path = defaultConfigPath(model_name, mac_format);
   QString write_path  = target_path;
   if (QFile::exists(target_path)) {
     write_path = target_path + QStringLiteral(".new");
@@ -246,7 +281,10 @@ the HF band to 125 to 155 MHz at the Pluto's RX port.
   // Wipe any stale .new from a previous run so the array isn't appended to.
   QFile::remove(write_path);
 
-  QSettings settings(write_path, QSettings::IniFormat);
+  // On macOS NativeFormat with a file path writes a property list; the
+  // Linux format is always INI.
+  QSettings settings(write_path,
+                     mac_format ? QSettings::NativeFormat : QSettings::IniFormat);
   settings.beginGroup("Radio");
   settings.beginWriteArray("Bands");
   for (int i = 0; i < static_cast<int>(kBands.size()); i++) {
@@ -269,5 +307,12 @@ the HF band to 125 to 155 MHz at the Pluto's RX port.
                   .addI(static_cast<int>(kBands.size()))
                   .addS(model_name)
                   .addS(write_path.toStdString());
+  if (mac_format) {
+    QString domain = QStringLiteral("org.kb1vc.")
+      + QString::fromStdString(model_name).toUpper() + QStringLiteral("_SoDaRadioQT");
+    std::cout << SoDa::Format("Install it with:\n  defaults import %0 %1\n")
+                    .addS(domain.toStdString())
+                    .addS(write_path.toStdString());
+  }
   return 0;
 }

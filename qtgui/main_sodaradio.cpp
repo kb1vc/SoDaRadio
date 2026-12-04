@@ -39,7 +39,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/prctl.h>
+#include "../gui_common/ServerTerminateSignal.hpp"
 #include <QLoggingCategory>
 #include <QtGlobal>
 
@@ -142,11 +142,9 @@ static QProcess * startupServer(QObject * parent, SoDa::GuiParams & p)
 
   QProcess * process = new QProcess(parent);
   process->setProcessChannelMode(QProcess::ForwardedChannels);
-  // Ask the kernel to send SIGTERM to SoDaServer if this GUI process dies
-  // for any reason (crash, SIGKILL, etc.), so it never gets orphaned.
-  process->setChildProcessModifier([]() {
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
-  });
+  // Make sure SoDaServer dies with this GUI (crash, SIGKILL, etc.)
+  // so it never gets orphaned.  See ServerTerminateSignal.hpp.
+  GUISoDa::setServerTerminateSignal(process);
   process->start(server_name, server_args);
 
 

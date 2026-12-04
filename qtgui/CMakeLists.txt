@@ -4,6 +4,7 @@ SET(CMAKE_BUILD_TYPE "Debug")
 
 SET(SoDaRadio_SRCS
   main_sodaradio.cpp
+  ../gui_common/ServerTerminateSignal_${SODA_PLATFORM}.cpp
 )
 
 SET(SoDaRadio_Lib_SRCS

@@ -42,9 +42,20 @@
 # either expressed or implied, of the FreeBSD Project.
 #=============================================================================
 
+find_library ( QWT_LIBRARY
+  NAMES qwt-qt6 qwt
+  HINTS ${QT_LIBRARY_DIR} /opt/local/lib /opt/local/qwt/lib/qwt.framework/Versions/Current
+)
+
+# macOS (Homebrew) installs Qwt as a framework: find_library returns
+# .../qwt.framework and the headers live in qwt.framework/Headers.
+if ( QWT_LIBRARY MATCHES "\\.framework$" )
+  set ( _QWT_FRAMEWORK_HEADERS "${QWT_LIBRARY}/Headers" )
+endif ()
+
 find_path ( QWT_INCLUDE_DIR
   NAMES qwt_plot.h
-  HINTS ${QT_INCLUDE_DIR} /opt/local/include
+  HINTS ${QT_INCLUDE_DIR} ${_QWT_FRAMEWORK_HEADERS} /opt/local/include
   PATH_SUFFIXES qwt qwt-qt6 qt6/qwt qt6
 )
 
@@ -78,10 +89,6 @@ if ( Qwt_FIND_VERSION AND QWT_VERSION_STRING )
 endif ()
 
 
-find_library ( QWT_LIBRARY
-  NAMES qwt-qt6 qwt
-  HINTS ${QT_LIBRARY_DIR} /opt/local/lib /opt/local/qwt/lib/qwt.framework/Versions/Current
-)
 
 set ( QWT_LIBRARIES ${QWT_LIBRARY} )
 

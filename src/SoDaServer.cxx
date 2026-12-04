@@ -56,6 +56,7 @@
 
 // the radio parts. 
 #include "Params.hxx" 
+#include "ParentWatch.hxx"
 
 #include "BaseBandRX.hxx"
 #include "BaseBandTX.hxx"
@@ -206,6 +207,9 @@ int main(int argc, char * argv[])
   /// the stored configuration files.
   /// @see SoDa::Params
   SoDa::ParamsPtr params = SoDa::Params::make(argc, argv);
+
+  // Exit when the GUI that started us exits (unless --no-parent-watch).
+  if(params->watchParent()) SoDa::ParentWatch::start();
 
   try {
     doWork(params);

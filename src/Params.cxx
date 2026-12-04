@@ -51,6 +51,8 @@ SoDa::Params::Params(int argc, char * argv[])
      "Force Fractional-N synthesis for front-end local oscillators")
     .add<unsigned int>(&debug_level, "debug", 'D', 0,
      "Enable debug messages for value > 0.  Higher values may produce more detail.")
+    .addP(&no_parent_watch, "no-parent-watch", 'W',
+     "Keep running when the parent process exits (macOS; on Linux the GUI controls this)")
     ;
 
 

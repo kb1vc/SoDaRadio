@@ -87,7 +87,7 @@ target_link_libraries(Hilbert_Test ${TEST_LIBS})
 
 ########### next target ###############
 
-set(FindHome_Test_SRCS FindHome_Test.cxx ../src/FindHome.cxx ../src/FindHome.hxx)
+set(FindHome_Test_SRCS FindHome_Test.cxx ../src/FindHome_${SODA_PLATFORM}.cxx ../src/FindHome.hxx)
 
 add_executable(FindHome_Test EXCLUDE_FROM_ALL ${FindHome_Test_SRCS})
 

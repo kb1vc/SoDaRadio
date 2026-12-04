@@ -98,7 +98,7 @@ namespace SoDa {
      *
      * @param rxtx RX, TX
      */
-    bool isLOLocked(SoDa::RXTX rxtx);
+    bool isLOLocked(SoDa::RXTX rxtx) override;
 
     /**
      * @brief Set the front-end (LO + DDS) frequency to 'freq'
@@ -132,14 +132,14 @@ namespace SoDa {
      * than the RadioControl object. (Not even its sub-classes.)
      * 
      */
-    double setLOFreq(double freq, SoDa::RXTX rxtx);
+    double setLOFreq(double freq, SoDa::RXTX rxtx) override;
 
     /**
      * @brief Return the current LO (front end) oscillator setting for RX or TX chain
      * @param rxtx select receiver or transmitter
      * @return frequency (Analog LO and DDS/FPGA)
      */ 
-    double getLOFreq(SoDa::RXTX rxtx);
+    double getLOFreq(SoDa::RXTX rxtx) override;
 
     /**
      * @brief set tain on the RX or TX side
@@ -148,7 +148,7 @@ namespace SoDa {
      * @param rxtx  receive or transmit?
      * @return the actual gain setting
      */
-    float setRFGain(float gain, SoDa::RXTX rxtx);
+    float setRFGain(float gain, SoDa::RXTX rxtx) override;
 
     /**
      * @brief Set the RX or TX sample rate
@@ -156,7 +156,7 @@ namespace SoDa {
      * @param rate sample rate (in samples/sec)
      * @param rxtx choose RX chain or TX chain
      */
-    void setSampleRate(float rate, SoDa::RXTX rxtx);
+    void setSampleRate(float rate, SoDa::RXTX rxtx) override;
 
     /**
      * @brief Get the current setting for the sample rate
@@ -164,7 +164,7 @@ namespace SoDa {
      * @param rxtx choose RX chain or TX chain
      * @return the sample rate (samples/sec)
      */
-    float getSampleRate(SoDa::RXTX rxtx);
+    float getSampleRate(SoDa::RXTX rxtx) override;
     
     
     /**
@@ -173,7 +173,7 @@ namespace SoDa {
      *
      * @return a string describing the hardware. 
      */
-    std::string getHardwareDescription();
+    std::string getHardwareDescription() override;
 
     /**
      * @brief Some radios support multiple choices for the main reference clock
@@ -186,7 +186,7 @@ namespace SoDa {
      * @return true if the source name is valid, false if otherwise or if there is
      * only one choice. 
      */
-    bool setClockSource(Command::ClockSource src);
+    bool setClockSource(Command::ClockSource src) override;
     
     
     /**
@@ -196,14 +196,14 @@ namespace SoDa {
      *
      * @return the name of the currently selected clock source
      */
-    Command::ClockSource getClockSource();
+    Command::ClockSource getClockSource() override;
 
     /**
      * @brief get a pointer to myself (for things like exception handlers.)
      *
      * @return shared pointer to this unit
      */
-    RadioControlPtr getSelfPtr() { return self.lock(); }
+    RadioControlPtr getSelfPtr() override { return self.lock(); }
 
     void setTXEna(bool enable, bool full_duplex) override {
       tx_on = enable;   // update RadioControl::tx_on so setRFGain(TX) guard works
@@ -238,7 +238,7 @@ namespace SoDa {
      * This will later be used in the RadioControl initialization command sequence from "reportModes"
      *
      */
-    std::vector<std::string> listAntennas(SoDa::RXTX rxtx);
+    std::vector<std::string> listAntennas(SoDa::RXTX rxtx) override;
 
 
     
@@ -248,7 +248,7 @@ namespace SoDa {
      * @param ant the requested antenna
      * @param rxtx select receiver or transmitter
      */
-    void setAntenna(const std::string & ant, SoDa::RXTX rxtx);
+    void setAntenna(const std::string & ant, SoDa::RXTX rxtx) override;
 
     /**
      * Get the current selected antenna.
@@ -256,7 +256,7 @@ namespace SoDa {
      * @return a string corresponding to the chosen antenna. It will be in the
      * list returned by listAntennas.
      */
-    std::string getAntenna(SoDa::RXTX rxtx);
+    std::string getAntenna(SoDa::RXTX rxtx) override;
 
     
 
@@ -290,10 +290,10 @@ namespace SoDa {
 
     /// get the state of the TXEna bit
     /// @return true if the TX relay is activated. 
-    bool getTXEna();
+    bool getTXEna() override;
     /// get the state of the TX relay confirm bit
     /// @return true if the TX relay sense input is asserted
-    bool getTXRelayOn(); 
+    bool getTXRelayOn() override;
     /// hardware-level TX relay and front-end control
     /// @param val true to enable the transmitter, false otherwise.
     void locSetTXEna(bool val);

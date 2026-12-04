@@ -4,6 +4,7 @@ SET(CMAKE_BUILD_TYPE "Debug")
 
 SET(ShortSoDa_SRCS
   main_shortsoda.cpp
+  ../gui_common/ServerTerminateSignal_${SODA_PLATFORM}.cpp
 )
 
 SET(ShortSoDa_Lib_SRCS

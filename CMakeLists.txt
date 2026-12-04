@@ -42,11 +42,15 @@ IF(CMAKE_VERSION VERSION_GREATER 3.0.0)
   SET(CMAKE_CXX_STANDARD 17)
 ENDIF()
 
+# Platform-specific code lives in Foo_linux.cxx / Foo_macos.cxx pairs that
+# share a common header; targets list Foo_${SODA_PLATFORM}.cxx so only the
+# matching implementation is compiled (no #if in the sources).
 IF(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
-  message(FATAL_ERROR "Hey!  This must be a Mac! This build won't work. (yet)")
+  set(MACOSX 1)
+  set(SODA_PLATFORM macos)
 ELSE()
   set(MACOSX 0)
-  ADD_DEFINITIONS(-DMACOSX=0)  
+  set(SODA_PLATFORM linux)
 ENDIF()
   
 
@@ -108,8 +112,12 @@ include(GNUInstallDirs)
 #  - Reduced UHD version requirement to 4.6 to accommodate Ubuntu 24.04
 #  - Reduced debug stream-to-console noise that was particularly noxious
 #    with Unbuntu.
+# 12.8.0 - Changes to support a port to MacOS.  Mostly work on making the code
+# behave with llvm. But there are changes to deal with the differences between
+# MacOS and linux when it comes to configuration files and process control.
+# See the commit message. 
 SET(SoDaRadio_VERSION_MAJOR 12)
-SET(SoDaRadio_VERSION_MINOR 7)
+SET(SoDaRadio_VERSION_MINOR 8)
 SET(SoDaRadio_VERSION_PATCH 0)
 SET(SoDaRadio_VERSION "${SoDaRadio_VERSION_MAJOR}.${SoDaRadio_VERSION_MINOR}.${SoDaRadio_VERSION_PATCH}")
 
@@ -414,6 +422,7 @@ IF(Qt6Help_FOUND)
   FIND_PROGRAM(QHELPGENERATOR_EXECUTABLE
     NAMES qhelpgenerator qhelpgenerator-qt6 qhelpgenerator6
     HINTS "${Qt6_DIR}/../../../bin" "${Qt6Core_DIR}/../../../bin"
+          "${Qt6_DIR}/../../../share/qt/libexec"   # Homebrew (macOS)
     PATHS "/usr/lib64/qt6/libexec" "/usr/lib/qt6/libexec"
           "/usr/libexec/qt6" "/opt/qt6/libexec")
   IF(QHELPGENERATOR_EXECUTABLE)
@@ -446,6 +455,13 @@ ELSE()
     include(BuildLibIIO)
   ELSE()
     pkg_check_modules(LIBIIO QUIET libiio)
+    # Homebrew ships libiio as a framework (<prefix>/Frameworks/iio.framework)
+    # but its libiio.pc still advertises <prefix>/include and -liio, neither
+    # of which exists.  Use the framework instead.
+    IF(MACOSX AND LIBIIO_FOUND AND EXISTS "${LIBIIO_PREFIX}/Frameworks/iio.framework")
+      SET(LIBIIO_INCLUDE_DIRS "${LIBIIO_PREFIX}/Frameworks/iio.framework/Headers")
+      SET(LIBIIO_LIBRARIES    "${LIBIIO_PREFIX}/Frameworks/iio.framework")
+    ENDIF()
   ENDIF()
   IF(LIBIIO_FOUND)
     SET(HAVE_PLUTO 1)
@@ -465,6 +481,11 @@ ELSE()
     include(BuildLibRTLSDR)
   ELSE()
     pkg_check_modules(LIBRTLSDR QUIET librtlsdr)
+    # LIBRTLSDR_LIBRARIES is a bare "rtlsdr"; Homebrew's lib dir is not on
+    # the macOS linker's default search path, so link by full path.
+    IF(MACOSX AND LIBRTLSDR_LINK_LIBRARIES)
+      SET(LIBRTLSDR_LIBRARIES ${LIBRTLSDR_LINK_LIBRARIES})
+    ENDIF()
   ENDIF()
   IF(LIBRTLSDR_FOUND)
     SET(HAVE_RTLSDR 1)
@@ -483,6 +504,11 @@ add_definitions(-DHAVE_RTLSDR=${HAVE_RTLSDR})
 OPTION(BUILD_FLAC "Force a from-source build of libFLAC even if the system has one" OFF)
 IF(NOT BUILD_FLAC)
   pkg_check_modules(FLAC QUIET flac)
+  # As for librtlsdr: link by full path on macOS (Homebrew lib dir is not
+  # on the default linker search path).
+  IF(MACOSX AND FLAC_LINK_LIBRARIES)
+    SET(FLAC_LIBRARIES ${FLAC_LINK_LIBRARIES})
+  ENDIF()
   IF(NOT FLAC_FOUND)
     # pkg-config missing on this host or no flac.pc installed -- try plain find_library.
     find_library(_flac_lib NAMES FLAC)
@@ -506,7 +532,12 @@ ELSE()
   message(STATUS "Using libFLAC: ${FLAC_LIBRARIES} (${FLAC_VERSION})")
 ENDIF()
 
-set(RT_LIB "rt")  
+# librt is Linux-only; on macOS its functions are part of libSystem.
+IF(MACOSX)
+  set(RT_LIB "")
+ELSE()
+  set(RT_LIB "rt")
+ENDIF()
 
 # Find SoDaUtils and build it if we must. 
 include(${PROJECT_SOURCE_DIR}/cmake/Modules/BuildSoDaUtils.cmake)

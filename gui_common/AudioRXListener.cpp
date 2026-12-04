@@ -207,19 +207,16 @@ namespace GUISoDa {
   {
     size_t avail = audio_cbuffer_p->numElements();
 
-    if((MACOSX == 0) && (avail < (size_t)max_len)) {
+    if(avail < (size_t)max_len) {
+      // Not enough audio buffered: hand the sink a short run of silence
+      // (leaving the buffered samples for the next call) so it keeps
+      // running instead of stalling.
       qint64 fill_len = max_len >> 2;
       memset(data, 0, fill_len);
       return fill_len;
     }
     else {
-      int ret = (qint64) audio_cbuffer_p->get(data, max_len);
-      float * fdat = (float*) data;
-      float sum = 0.0;
-      for(int i = 0; i < ret / 4; i++) {
-	sum += fabs(fdat[i]);
-      }
-      return ret;
+      return (qint64) audio_cbuffer_p->get(data, max_len);
     }
   }
 

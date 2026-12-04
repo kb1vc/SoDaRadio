@@ -125,6 +125,12 @@ namespace SoDa {
     
     unsigned int getDebugLevel() const { return debug_level; }
 
+    /**
+     * @brief should the server exit when its parent (normally the GUI) exits?
+     * @return false if --no-parent-watch was given
+     */
+    bool watchParent() const { return !no_parent_watch; }
+
     bool isRadioType(const std::string & rtype) {
       std::string rt = rtype;
 
@@ -157,6 +163,7 @@ namespace SoDa {
 
     // synthesizer mode switches (over-rides local determination)
     bool force_frac_N_mode;
+    bool no_parent_watch;
     bool force_integer_N_mode;
 
     unsigned int debug_level;
