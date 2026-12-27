@@ -12,6 +12,7 @@ endif()
 ########### next target ###############
 
 set(SoDaServer_SRCS
+    SoDaException.cxx  
     Params.cxx
     SoDaServer.cxx
     ParentWatch_${SODA_PLATFORM}.cxx
