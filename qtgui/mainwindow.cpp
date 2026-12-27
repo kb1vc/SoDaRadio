@@ -28,7 +28,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "mainwindow.hpp"
 #include "ui_mainwindow.h"
-#include "version.h"
+// Go through Version.hxx accessors rather than the "version.h"
+// macros directly, so this file stops recompiling on every git-hash
+// bump (meaningful on slow targets like a Raspberry Pi 4, where
+// mainwindow.cpp is one of the heaviest Qt TUs in the build).
+#include "../src/Version.hxx"
 #include <uhd/version.hpp>
 #include <iostream>
 
@@ -110,7 +114,7 @@ MainWindow::MainWindow(QWidget *parent, SoDa::GuiParams & params) :
   // 	  this, SLOT(setWindowTitle(const QString &)));
   connect(radio_listener, &GUISoDa::RadioListener::repHWMBVersion,
 	  [=](const QString & hw) {
-	    this->setWindowTitle(QString("SoDa Radio V %1 -- SDR %2").arg(SoDaRadio_VERSION).arg(hw));
+	    this->setWindowTitle(QString("SoDa Radio V %1 -- SDR %2").arg(QString::fromStdString(SoDa::getVersion())).arg(hw));
 	  });
 
   connect(radio_listener, SIGNAL(initSetupComplete()),
@@ -293,7 +297,7 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY \
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT \
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE \
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE. \
-</p>").arg(SoDaRadio_VERSION).arg(SoDaRadio_GIT_ID).arg(UHD_VERSION_ABI_STRING).arg(QTCORE_VERSION_STR));
+</p>").arg(QString::fromStdString(SoDa::getVersion())).arg(QString::fromStdString(SoDa::getGitID())).arg(UHD_VERSION_ABI_STRING).arg(QTCORE_VERSION_STR));
 }
 
 void MainWindow::displayKeyboardShortcuts()

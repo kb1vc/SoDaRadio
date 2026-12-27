@@ -17,6 +17,7 @@ SET(SoDaRadio_Lib_SRCS
   ../gui_common/soda_comboboxes.cpp
   ../gui_common/RadioListener.cpp
   ../src/Command.cxx
+  ../src/Version.cxx
   ../gui_common/main_setup_top.cpp
   ../gui_common/main_setup_mid.cpp
   ../gui_common/main_setup_loggps.cpp

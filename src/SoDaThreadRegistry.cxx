@@ -1,6 +1,8 @@
 #include "SoDaThread.hxx"
 #include "SoDaThreadRegistry.hxx"
-#include "version.h"
+// Use the Version.hxx accessors rather than "version.h" directly so
+// this file does not need to recompile on every git-hash bump.
+#include "Version.hxx"
 #include <SoDa/Format.hxx>
 
 SoDa::ThreadRegistryPtr SoDa::ThreadRegistry::registrar = nullptr; 
@@ -14,11 +16,14 @@ SoDa::ThreadRegistryPtr SoDa::ThreadRegistry::getRegistrar() {
 
 
 void SoDa::ThreadRegistry::priv_addThread(SoDa::ThreadPtr thread, const std::string & version) {
-  if(version != std::string(SoDaRadio_VERSION)) {
+  // Verify that the thread was built against the same SoDaRadio
+  // version as the server; otherwise the ABI assumptions baked into
+  // MailBox / Command / etc. may not match.
+  if(version != SoDa::getVersion()) {
     throw SoDa::SDR::Exception(SoDa::Format("Thread %0 attempted to register.  It was built with version %1, but the registrar requires version %2\n")
 			  .addS(thread->getObjName())
 			  .addS(version)
-			  .addS(SoDaRadio_VERSION), thread);
+			  .addS(SoDa::getVersion()), thread);
   }
   thread_list.push_back(thread);
 }

@@ -27,7 +27,9 @@
 */
 
 #include "UI.hxx"
-#include "version.h"
+// Use the Version.hxx accessors rather than "version.h" directly so
+// this file does not need to recompile on every git-hash bump.
+#include "Version.hxx"
 
 #include <SoDa/MailBox.hxx>
 #include <deque>
@@ -149,9 +151,12 @@ void UI::run()
       if(new_connection) {
 	updateSpectrumState();
 
+	// Build the version-reply string sent to the GUI on first
+	// connection.  Calls into Version.hxx so neither the macro
+	// expansion nor "version.h" leak into this translation unit.
 	std::string vers= SoDa::Format("%0 Git %1")
-	  .addS(SoDaRadio_VERSION)
-	  .addS(SoDaRadio_GIT_ID).str();
+	  .addS(SoDa::getVersion())
+	  .addS(SoDa::getGitID()).str();
 
 	SoDa::CommandPtr vers_cmd = SoDa::Command::make(Command::REP,
 						     Command::SDR_VERSION,

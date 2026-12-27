@@ -3,7 +3,10 @@
 #include "SoDaThreadRegistry.hxx"
 #include "Command.hxx"
 #include "Debug.hxx"
-#include "version.h"
+// Pulled from Version.hxx (not "version.h" directly) so this file
+// stops recompiling on every git-hash bump.  See src/Version.cxx for
+// the one TU that actually touches the macro expansion.
+#include "Version.hxx"
 
 #include <string>
 #include <SoDa/Format.hxx>
@@ -21,14 +24,13 @@ extern "C" {
 }
 
 
-// One-arg form: supply the build-time SoDaRadio_VERSION as the
+// One-arg form: supply the build-time SoDaRadio version as the
 // version string.  This is the overload every derived class uses.
-// Keeping the SoDaRadio_VERSION expansion in this .cxx (which already
-// includes "version.h") is what lets SoDaThread.hxx -- and therefore
-// every file that transitively includes it -- stop depending on
-// version.h.
+// We call SoDa::getVersion() (from Version.hxx) rather than expanding
+// the SoDaRadio_VERSION macro here, so this .cxx no longer needs
+// "version.h" either -- the macro expansion is confined to Version.cxx.
 SoDa::Thread::Thread(const std::string & oname)
-  : SoDa::Thread(oname, std::string(SoDaRadio_VERSION)) {
+  : SoDa::Thread(oname, SoDa::getVersion()) {
 }
 
 SoDa::Thread::Thread(const std::string & oname, const std::string & version) : SoDa::Base(oname), Debug(oname), version(version) {

@@ -24,6 +24,7 @@ set(SoDaServer_SRCS
     BaseBandRX.cxx
     BaseBandTX.cxx
     UI.cxx
+    Version.cxx
     Command.cxx
     HilbertTransformer.cxx
     QuadratureOscillator.cxx
