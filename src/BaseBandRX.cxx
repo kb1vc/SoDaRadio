@@ -34,6 +34,8 @@
 #include <sys/stat.h>
 #include <SoDa/Format.hxx>
 
+#include <chrono>
+#include <iostream>
 #include <memory>
 
 namespace SoDa {
@@ -576,67 +578,108 @@ namespace SoDa {
   {
     bool exitflag = false;
     CBufPtr rxbuf;
-    CommandPtr cmd; 
+    CommandPtr cmd;
 
-    int trim_count = 0; 
-    int add_count = 0;     
+    // Counters for a periodic diagnostic line (see emit block at the
+    // bottom of the loop).  These help us tell apart the two ways the
+    // pipeline can fall behind:
+    //   - CPU-starved  -> idle_sleep_count collapses, max_bcount pinned high
+    //   - Burst-stall  -> drain_cap_hits climbs while idle_sleeps stays high
+    unsigned long rf_buf_count = 0;          // RF buffers demodulated / nulled
+    unsigned long null_tx_buf_count = 0;     // null audio pends while in TX mode
+    unsigned long idle_sleep_count = 0;      // times the loop had to usleep
+    unsigned long drain_cap_hit_count = 0;   // times we hit the drain cap below
+    unsigned long cmd_count = 0;             // commands processed
+    int max_bcount_seen = 0;                 // deepest single-iteration drain
 
-    int null_audio_buf_count = 0;
-    int sleep_count = 0; 
-    int catchup_count = 0;
-
-    int restart_count = 0;
-
-    int debug_count = 0;
-    
     if((cmd_stream == nullptr) || (rx_stream == nullptr)) {
       throw SDR::Exception(std::string("Missing a stream connection.\n"),
-			     getSelfPtr());	
+			     getSelfPtr());
     }
-  
-  
+
+    // Per iteration we drain at most drain_cap RF buffers from rx_stream
+    // before yielding to the cmd_stream check and the stats emit.  If we
+    // keep hitting this cap, the DSP is falling behind in bursts.
+    const int drain_cap = 5;
+    auto stats_last_emit = std::chrono::steady_clock::now();
+    const auto stats_interval = std::chrono::seconds(5);
+
     while(!exitflag) {
       bool did_work = false;
-      bool did_audio_work = false; 
 
+      // process the command.
       if(cmd_stream->get(cmd_subs, cmd)) {
-	// process the command.
 	execCommand(cmd);
-	did_work = true; 
+	did_work = true;
 	exitflag |= (cmd->target == Command::STOP);
-	cmd = nullptr; 
+	cmd_count++;
+	cmd = nullptr;
       }
 
-      // now look for incoming buffers from the rx_stream. 
-      int bcount = 0; 
-      for(bcount = 0; (bcount < 5) && rx_stream->get(rx_subs, rxbuf); bcount++) {
-	debug_count++; 
-	if(rxbuf == nullptr) break; 
-	did_work = true; 
+      // now look for incoming buffers from the rx_stream.
+      int bcount = 0;
+      for(bcount = 0; (bcount < drain_cap) && rx_stream->get(rx_subs, rxbuf); bcount++) {
+	if(rxbuf == nullptr) break;
+	did_work = true;
+	rf_buf_count++;
 	// if we're in TX mode, we should just pend silence and ignore the incoming buffer
 	// otherwise, demodulate it.
-
 	if(audio_rx_stream_enabled) {
 	  // demodulate the buffer.
-	  demodulate(rxbuf); 
+	  demodulate(rxbuf);
 	}
 	else {
 	  pendNullBuffer();
+	  null_tx_buf_count++;
 	}
 	rxbuf = nullptr;
       }
+      // Record whether we exited the drain loop because we hit the cap
+      // (bad: more buffers were waiting) or because rx_stream was empty
+      // (good: we caught up).
+      if(bcount >= drain_cap) drain_cap_hit_count++;
+      if(bcount > max_bcount_seen) max_bcount_seen = bcount;
 
+      if(!did_work) {
+	usleep(1000);
+	idle_sleep_count++;
+      }
 
-      if(!did_audio_work && !did_work) {
-	usleep(1000); 
-	sleep_count++; 
+      // Emit one stats line every stats_interval seconds and reset
+      // counters.  Written to stderr so it stays out of any audio or
+      // command stream.  expected_rf_per_sec is what a healthy pipeline
+      // should deliver (RF rate / RF buffer size); compare rf/s against
+      // it to spot upstream (USRPRX / UHD) underflow.
+      auto now = std::chrono::steady_clock::now();
+      if(now - stats_last_emit >= stats_interval) {
+	double secs = std::chrono::duration<double>(now - stats_last_emit).count();
+	double expected_rf_per_sec = rf_sample_rate / (double) rf_buffer_size;
+	std::cerr << SoDa::Format(
+	  "BaseBandRX stats %0s: rf=%1 (%2/s, expect %3/s) "
+	  "drain_cap_hits=%4 max_bcount=%5 idle_sleeps=%6 null_tx=%7 cmds=%8\n")
+	  .addF(secs, 'f', 5, 2)
+	  .addU(rf_buf_count)
+	  .addF(rf_buf_count / secs, 'f', 6, 1)
+	  .addF(expected_rf_per_sec, 'f', 6, 1)
+	  .addU(drain_cap_hit_count)
+	  .addI(max_bcount_seen)
+	  .addU(idle_sleep_count)
+	  .addU(null_tx_buf_count)
+	  .addU(cmd_count);
+	rf_buf_count = 0;
+	null_tx_buf_count = 0;
+	idle_sleep_count = 0;
+	drain_cap_hit_count = 0;
+	cmd_count = 0;
+	max_bcount_seen = 0;
+	stats_last_emit = now;
       }
     }
-    // close(outdump); 
+    // close(outdump);
 
     if(audio_save_enable) {
       audio_file.close();
-      audio_file2.close();    
+      audio_file2.close();
     }
   }
 
