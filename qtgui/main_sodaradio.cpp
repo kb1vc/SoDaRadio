@@ -57,6 +57,12 @@ static void sodaMessageFilter(QtMsgType type, const QMessageLogContext & ctx, co
   // was using for wakeups, so each worker's shutdown wake prints one of
   // these.  Harmless (we're already exiting) but spammy on the terminal.
   if (msg.contains(QLatin1String("QAutoResetEvent::set failed"))) return;
+  // qt6ct (Qt 6 Configuration Tool) platform-theme plugin -- present on
+  // Fedora, some Debian/Ubuntu spins, and any system using QT_QPA_PLATFORMTHEME=qt6ct
+  // -- emits qDebug(Q_FUNC_INFO) from every palette and theme-hint
+  // query, which prints as bare "virtual const QPalette* Qt6CTPlatformTheme::..."
+  // lines.  Not ours, no user value, just noise.
+  if (msg.contains(QLatin1String("Qt6CTPlatformTheme"))) return;
   if (g_prev_msg_handler) g_prev_msg_handler(type, ctx, msg);
 }
 /**

@@ -132,10 +132,19 @@ namespace GUISoDa {
     void closeRadio();
     void audioOutError(QAudio::State new_state);
 
-  protected slots:  
+  protected slots:
     void processRXAudio();
     void audioSocketError(QLocalSocket::LocalSocketError err) {
-      qWarning() << QString("Audio Listener Error [%1]").arg(err);
+      // PeerClosedError (enum value 1) is what we always see at
+      // shutdown when SoDaServer tears down its end of the socket
+      // first.  It is not an error we need to shout about -- the
+      // GUI is already on its way out.  Treat it as an info-level
+      // event; everything else still gets a warning.
+      if (err == QLocalSocket::PeerClosedError) {
+	qInfo() << "Audio RX socket: peer closed (server exit)";
+      } else {
+	qWarning() << QString("Audio Listener Error [%1]").arg(err);
+      }
     }
   
   private:

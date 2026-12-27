@@ -60,7 +60,33 @@ namespace GUISoDa {
 		  unsigned int _sample_rate = AudioRXListener::DEFAULT_SAMPLE_RATE);
 
     ~AudioListener() {
-      delete rx_listener;
+      // rx_listener was moved to *this* QThread in init(), so it
+      // (and the QAudioSink it owns, whose internal timers live on
+      // this thread) must be destroyed from this thread -- not
+      // from whichever thread happens to run the destructor.
+      // Qt's parent-child teardown on main-thread exit would
+      // otherwise emit:
+      //   QBasicTimer::stop: Failed. Possibly trying to stop from
+      //   a different thread
+      //   QThread: Destroyed while thread is still running
+      //
+      // Sequence:
+      //   1. deleteLater() posts a deferred-delete event to
+      //      rx_listener's own thread (this QThread's event loop).
+      //      Setting the pointer to nullptr afterwards guards the
+      //      rare case of the destructor running twice.
+      //   2. quit() asks the event loop to drain pending events --
+      //      including the deferred delete -- and then exit.
+      //   3. wait() blocks the caller until the thread finishes.
+      //      By the time it returns, the QAudioSink has been
+      //      destroyed on the correct thread and all its timers
+      //      stopped cleanly.
+      if (rx_listener) {
+	rx_listener->deleteLater();
+	rx_listener = nullptr;
+      }
+      quit();
+      wait();
       delete rx_recorder;
     }
 
