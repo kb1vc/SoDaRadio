@@ -74,6 +74,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "soda_comboboxes.hpp"
 #include "RadioListener.hpp"
 #include "../common/GuiParams.hxx"
+// Pulled down from mainwindow.hpp so the header only forward-declares
+// them.  See the forward-declaration block in mainwindow.hpp for why.
+#include "AudioTXServer.hpp"
+#include "HamlibServer.hpp"
+#include "AudioListener.hpp"
+#include "VUMeter.hpp"
+#include "PowerMeter.hpp"
 
 #include "SoDaLogo_Big.xpm"
 
@@ -393,6 +400,15 @@ MainWindow::~MainWindow()
 {
   if (settings_loaded) saveConfig();
   delete ui;
+}
+
+// Lives here (rather than inline in the header) so that mainwindow.hpp
+// can forward-declare RadioListener instead of pulling in the full
+// RadioListener.hpp.
+void MainWindow::closeEvent(QCloseEvent * event)
+{
+  radio_listener->closeRadio();
+  event->accept();
 }
 
 void MainWindow::displayAppInfo(bool dummy)

@@ -32,6 +32,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cmath>
 #include "soda_comboboxes.hpp"
 #include "RadioListener.hpp"
+// Direct include now that mainwindow.hpp only forward-declares the
+// hamlib types: this file calls
+// hlib_server->getHandler()->reportRXFreq() below.
+#include "HamlibServer.hpp"
+#include "HamlibHandler.hpp"
 #include "soda_spect.hpp"
 #include "soda_wfall.hpp"
 

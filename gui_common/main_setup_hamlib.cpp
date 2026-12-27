@@ -31,6 +31,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <iostream>
 #include "soda_comboboxes.hpp"
 #include "RadioListener.hpp"
+// Direct includes now that mainwindow.hpp only forward-declares the
+// hamlib types: this file dereferences hlib_server and names
+// GUISoDa::HamlibHandler below.
+#include "HamlibServer.hpp"
+#include "HamlibHandler.hpp"
 
 void MainWindow::setupHamlib()
 {

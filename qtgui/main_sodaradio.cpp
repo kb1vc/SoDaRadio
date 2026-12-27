@@ -33,6 +33,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <QStyleFactory>
 #include <QDir>
 #include <QTemporaryDir>
+// Direct include now that mainwindow.hpp no longer brings QProcess
+// in transitively through RadioListener.hpp / HamlibServer.hpp etc.
+#include <QProcess>
 
 #include "../common/GuiParams.hxx"
 #include <stdlib.h>

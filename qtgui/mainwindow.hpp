@@ -34,16 +34,36 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <QSettings>
 #include <QAudioDevice>
 #include <QSystemTrayIcon>
+// QTimer and QElapsedTimer are used as by-value members of
+// MainWindow below, so the full includes are required here.  They
+// used to arrive transitively through RadioListener.hpp etc.; now
+// that those are forward-declared we must pull the Qt headers in
+// explicitly.
+#include <QTimer>
+#include <QElapsedTimer>
 
-#include "RadioListener.hpp"
-#include "AudioTXServer.hpp"
-#include "../common/GuiParams.hxx"
-#include "Band.hpp"
+// BandMap stays as a full include because `band_map` is a by-value
+// member below -- the compiler needs its size and non-trivial ctor.
 #include "BandMap.hpp"
-#include "HamlibServer.hpp"
-#include "AudioListener.hpp"
-#include "VUMeter.hpp"
-#include "PowerMeter.hpp"
+
+// Everything else in this block is used only via pointer or
+// reference in this header, so a forward declaration is enough and
+// the full include lives in mainwindow.cpp.  Collapsing these
+// headers here means a change in any of them no longer fans out to
+// every translation unit that pulls in mainwindow.hpp -- notably the
+// gui_common/main_setup_*.cpp files, which otherwise all recompile
+// whenever any of these implementation headers moves.
+namespace SoDa {
+  class GuiParams;
+}
+namespace GUISoDa {
+  class RadioListener;
+  class AudioTXServer;
+  class HamlibServer;
+  class AudioListener;
+  class VUMeter;
+  class PowerMeter;
+}
 
 namespace Ui {
   class MainWindow;
@@ -155,10 +175,9 @@ protected:
 
   
 private:
-  void closeEvent(QCloseEvent * event) {
-    radio_listener->closeRadio();
-    event->accept();
-  }
+  // Defined in mainwindow.cpp because the body needs the complete
+  // type of radio_listener, which we only forward-declare above.
+  void closeEvent(QCloseEvent * event);
 
   QSettings * settings_p;
   bool settings_loaded = false;

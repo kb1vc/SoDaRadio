@@ -29,6 +29,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "mainwindow.hpp"
 #include "ui_mainwindow.h"
 #include <iostream>
+// Direct include now that mainwindow.hpp only forward-declares
+// RadioListener: this file dereferences radio_listener below.
+#include "RadioListener.hpp"
 #include <QAudioDevice>
 
 QString MainWindow::secondsToElapsed(int seconds)

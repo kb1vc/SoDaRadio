@@ -32,6 +32,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <cmath>
 #include "soda_comboboxes.hpp"
 #include "RadioListener.hpp"
+// Direct include now that mainwindow.hpp only forward-declares the
+// audio types: this file calls
+// GUISoDa::AudioRXListener::createAudioFormat() below.
+#include "AudioRXListener.hpp"
 #include <QAudioDevice>
 #include <QMediaDevices>
 
