@@ -10,12 +10,23 @@
 #   VERSION_H_IN  — path to version.h.in
 #   SODA_VERSION  — the SoDaRadio semver (e.g. "12.3.1")
 #
+# Optional variables:
+#   ONLY_IF_MISSING — if TRUE, do nothing when ${BIN_DIR}/version.h already
+#                     exists.  Used by the NO_GIT_VERSION_UPDATE=ON build
+#                     path so that we don't restamp version.h on git-hash
+#                     changes, but we still generate it on a fresh build
+#                     dir where no previous version.h exists.
+#
 # Writes:
 #   ${BIN_DIR}/saved_git_version.txt   (only when the content actually changed
 #                                       so downstream targets don't rebuild
 #                                       unnecessarily)
 #   ${BIN_DIR}/version.h               (via configure_file)
 #
+
+if(ONLY_IF_MISSING AND EXISTS "${BIN_DIR}/version.h")
+  return()
+endif()
 
 find_package(Git QUIET)
 

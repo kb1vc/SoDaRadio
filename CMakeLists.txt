@@ -34,6 +34,14 @@ OPTION(BUILD_LIBIIO
   "Fetch and build libiio from GitHub instead of using the installed copy" OFF)
 OPTION(BUILD_LIBRTLSDR
   "Fetch and build librtlsdr from GitHub instead of using the installed copy" OFF)
+# When ON, skip the build-time refresh of version.h / saved_git_version.txt
+# via gen_version.cmake.  The configure-time INCLUDE() still runs once so
+# version.h exists, but subsequent `make` invocations will not regenerate
+# it when the current git HEAD changes.  Useful on slower machines (e.g. a
+# Raspberry Pi 4 target) where you want to rebuild after `git pull` without
+# cascading rebuilds of everything that includes version.h.
+OPTION(NO_GIT_VERSION_UPDATE
+  "Skip the build-time regeneration of version.h on git-hash changes" OFF)
 set(SODALIBS_TAG "v_U5.3.2_S4.4.0" CACHE STRING
   "SoDaLibs git tag to fetch when BUILD_SODALIBS=ON or SoDaLibs is not installed")
 
@@ -342,21 +350,51 @@ SET(SRC_DIR      "${CMAKE_SOURCE_DIR}")
 SET(BIN_DIR      "${CMAKE_BINARY_DIR}")
 SET(VERSION_H_IN "${CMAKE_SOURCE_DIR}/version.h.in")
 SET(SODA_VERSION "${SoDaRadio_VERSION}")
+# Honour NO_GIT_VERSION_UPDATE at configure time too: when set, don't let
+# `cmake ..` overwrite an existing version.h just because HEAD moved.
+# The flag's job is to make version.h stable across `git pull`-s, which
+# means both configure-time and build-time regeneration must defer to an
+# existing file.
+IF(NO_GIT_VERSION_UPDATE)
+  SET(ONLY_IF_MISSING TRUE)
+ENDIF()
 INCLUDE("${CMAKE_SOURCE_DIR}/gen_version.cmake")
+UNSET(ONLY_IF_MISSING)
 
-ADD_CUSTOM_TARGET(sodaradio_version_gen ALL
-  BYPRODUCTS
-    ${CMAKE_BINARY_DIR}/saved_git_version.txt
-    ${CMAKE_BINARY_DIR}/version.h
-  COMMAND ${CMAKE_COMMAND}
-    -DSRC_DIR=${CMAKE_SOURCE_DIR}
-    -DBIN_DIR=${CMAKE_BINARY_DIR}
-    -DVERSION_H_IN=${CMAKE_SOURCE_DIR}/version.h.in
-    -DSODA_VERSION=${SoDaRadio_VERSION}
-    -P ${CMAKE_SOURCE_DIR}/gen_version.cmake
-  COMMENT "Refreshing git commit info into saved_git_version.txt / version.h"
-  VERBATIM
-)
+IF(NO_GIT_VERSION_UPDATE)
+  # User asked us not to re-stamp version.h on every build.  Keep the
+  # target (dependents near the bottom of this file reference it via
+  # add_dependencies()) but have it run gen_version.cmake only when
+  # version.h is missing -- a fresh build dir, or someone ran `make
+  # clean` and wiped the generated headers.  In the normal case where
+  # version.h exists, ONLY_IF_MISSING=TRUE makes gen_version.cmake a
+  # no-op, so git-hash changes do not cascade rebuilds.
+  ADD_CUSTOM_TARGET(sodaradio_version_gen ALL
+    COMMAND ${CMAKE_COMMAND}
+      -DSRC_DIR=${CMAKE_SOURCE_DIR}
+      -DBIN_DIR=${CMAKE_BINARY_DIR}
+      -DVERSION_H_IN=${CMAKE_SOURCE_DIR}/version.h.in
+      -DSODA_VERSION=${SoDaRadio_VERSION}
+      -DONLY_IF_MISSING=TRUE
+      -P ${CMAKE_SOURCE_DIR}/gen_version.cmake
+    COMMENT "sodaradio_version_gen: NO_GIT_VERSION_UPDATE=ON (only (re)generate version.h if missing)"
+    VERBATIM
+  )
+ELSE()
+  ADD_CUSTOM_TARGET(sodaradio_version_gen ALL
+    BYPRODUCTS
+      ${CMAKE_BINARY_DIR}/saved_git_version.txt
+      ${CMAKE_BINARY_DIR}/version.h
+    COMMAND ${CMAKE_COMMAND}
+      -DSRC_DIR=${CMAKE_SOURCE_DIR}
+      -DBIN_DIR=${CMAKE_BINARY_DIR}
+      -DVERSION_H_IN=${CMAKE_SOURCE_DIR}/version.h.in
+      -DSODA_VERSION=${SoDaRadio_VERSION}
+      -P ${CMAKE_SOURCE_DIR}/gen_version.cmake
+    COMMENT "Refreshing git commit info into saved_git_version.txt / version.h"
+    VERBATIM
+  )
+ENDIF()
 
 SET(DOXY_PROJECT_VERSION "${SoDaRadio_VERSION}-${SoDaRadio_GIT_ID}")
 SET(DOXY_EXCLUDE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/gui/Default.soda_cfg.h ${CMAKE_CURRENT_BINARY_DIR}/SoDaRadio_GUI.cxx")
