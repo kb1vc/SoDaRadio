@@ -21,8 +21,18 @@ extern "C" {
 }
 
 
+// One-arg form: supply the build-time SoDaRadio_VERSION as the
+// version string.  This is the overload every derived class uses.
+// Keeping the SoDaRadio_VERSION expansion in this .cxx (which already
+// includes "version.h") is what lets SoDaThread.hxx -- and therefore
+// every file that transitively includes it -- stop depending on
+// version.h.
+SoDa::Thread::Thread(const std::string & oname)
+  : SoDa::Thread(oname, std::string(SoDaRadio_VERSION)) {
+}
+
 SoDa::Thread::Thread(const std::string & oname, const std::string & version) : SoDa::Base(oname), Debug(oname), version(version) {
-  thread_ptr = nullptr;  
+  thread_ptr = nullptr;
 
 }
 

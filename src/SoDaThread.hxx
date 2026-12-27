@@ -40,7 +40,14 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include <SoDa/MailBox.hxx>
 
-#include "version.h"
+// NOTE: this header deliberately does NOT include "version.h".
+// Earlier the Thread ctor had a default argument of
+// std::string(SoDaRadio_VERSION), which forced every translation unit
+// that pulled in SoDaThread.hxx (20+ files, transitively most of the
+// radio) to rebuild whenever the git hash moved.  The version-baked-in
+// ctor is now a plain one-arg overload (see the two declarations
+// below) whose implementation lives in SoDaThread.cxx, where
+// version.h is included in exactly one place.
  /**
   * @file SoDaThread.hxx
   * The Baseclass for all SoDa thread objects.  These are used for
@@ -79,22 +86,36 @@ namespace SoDa {
   class Thread : public Base, public Debug {
   protected:
     
-    /** 
-     * @brief make the thread object.  Register it by name and
-     * store a version string, so we can test it against the current
-     * version of the SoDaServer.
+    /**
+     * @brief make the thread object.  Register it by name and stamp
+     * it with the SoDaRadio build version, so ThreadRegistry can test
+     * every participating thread against the current SoDaServer
+     * version.
+     *
      * @param oname The name of the thread.
-     * @param version a string of the form "M.m.p" where 
-     * M is the major version, m is minor, and p is patch. 
-     * 
-     * Invoking this thread should *always* leave the version parameter as 
-     * the default.  This is a hack to get the actual version information from
-     * the included file (used for the build) rather than from the shared 
-     * library.
+     *
+     * This is the normal entry point for every derived class and is
+     * what all current callers use.  Its implementation (in
+     * SoDaThread.cxx) delegates to the two-argument form below with
+     * SoDaRadio_VERSION baked in, so the macro's expansion happens in
+     * exactly one translation unit -- the one that includes
+     * "version.h".  Keeping the expansion out of the header is what
+     * frees the rest of the radio from a version.h dependency.
      *
      * This constructor is only called by derived types.
      */
-    Thread(const std::string & oname, const std::string & version = std::string(SoDaRadio_VERSION));
+    Thread(const std::string & oname);
+
+    /**
+     * @brief two-arg form kept as the primary ctor; the one-arg form
+     * above forwards to this with the build-time version string.
+     * Call this directly only if you need to inject a non-default
+     * version (there are no such call sites today).
+     *
+     * @param oname   The name of the thread.
+     * @param version Version string, format "M.m.p".
+     */
+    Thread(const std::string & oname, const std::string & version);
 
   public:
     void registerThread(SoDa::ThreadPtr me);
