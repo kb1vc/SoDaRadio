@@ -403,11 +403,17 @@ MainWindow::~MainWindow()
 }
 
 // Lives here (rather than inline in the header) so that mainwindow.hpp
-// can forward-declare RadioListener instead of pulling in the full
-// RadioListener.hpp.
+// can forward-declare RadioListener / AudioListener instead of
+// pulling in the full headers.
 void MainWindow::closeEvent(QCloseEvent * event)
 {
   radio_listener->closeRadio();
+  // Stop the audio-RX worker thread cleanly and destroy rx_listener
+  // on its own thread.  Must happen here, before the main loop
+  // starts tearing MainWindow (and audio_listener) down; the
+  // AudioListener destructor explicitly does not block waiting for
+  // this.
+  audio_listener->shutdown();
   event->accept();
 }
 

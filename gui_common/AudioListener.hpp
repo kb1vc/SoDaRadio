@@ -60,34 +60,50 @@ namespace GUISoDa {
 		  unsigned int _sample_rate = AudioRXListener::DEFAULT_SAMPLE_RATE);
 
     ~AudioListener() {
-      // rx_listener was moved to *this* QThread in init(), so it
-      // (and the QAudioSink it owns, whose internal timers live on
-      // this thread) must be destroyed from this thread -- not
-      // from whichever thread happens to run the destructor.
-      // Qt's parent-child teardown on main-thread exit would
-      // otherwise emit:
-      //   QBasicTimer::stop: Failed. Possibly trying to stop from
-      //   a different thread
-      //   QThread: Destroyed while thread is still running
-      //
-      // Sequence:
-      //   1. deleteLater() posts a deferred-delete event to
-      //      rx_listener's own thread (this QThread's event loop).
-      //      Setting the pointer to nullptr afterwards guards the
-      //      rare case of the destructor running twice.
-      //   2. quit() asks the event loop to drain pending events --
-      //      including the deferred delete -- and then exit.
-      //   3. wait() blocks the caller until the thread finishes.
-      //      By the time it returns, the QAudioSink has been
-      //      destroyed on the correct thread and all its timers
-      //      stopped cleanly.
+      // The destructor must NOT block.  If the owner (MainWindow)
+      // called shutdown() during window-close, as it is contracted
+      // to do, the worker thread is already stopped and rx_listener
+      // has already been deleted from its own thread; the only
+      // remaining job here is to delete the main-thread-owned
+      // rx_recorder.  If shutdown() was NOT called -- a caller
+      // misuse -- flag it loudly rather than papering it over with
+      // a wait() that could hang the program or self-deadlock from
+      // the wrong thread.
+      if (isRunning()) {
+	qWarning() << "AudioListener destroyed before shutdown() -- "
+		      "owner must call audio_listener->shutdown() before "
+		      "dropping its handle.  Worker thread will leak.";
+      }
+      delete rx_recorder;
+    }
+
+    // Explicit, bounded, caller-visible shutdown of the audio-RX
+    // pipeline.  Call from the GUI's close path (MainWindow::closeEvent)
+    // before the AudioListener is destroyed.  Separates "release
+    // memory" (destructor) from "orchestrate graceful thread
+    // shutdown" (here), so blocking happens at a well-defined point
+    // in the shutdown sequence rather than in a destructor where no
+    // reader would expect it.
+    //
+    // Sequence:
+    //   1. deleteLater() posts a deferred-delete event to
+    //      rx_listener's own thread (this QThread's event loop),
+    //      which is where rx_listener (and its QAudioSink, whose
+    //      internal timers live on that thread) must be destroyed
+    //      from.  Setting the pointer to nullptr afterwards guards
+    //      the rare case of shutdown() being called twice.
+    //   2. quit() asks the event loop to drain pending events --
+    //      including the deferred delete -- and then exit.
+    //   3. wait() blocks until the thread finishes.  By the time
+    //      it returns, the QAudioSink has been destroyed on the
+    //      correct thread and all its timers stopped cleanly.
+    void shutdown() {
       if (rx_listener) {
 	rx_listener->deleteLater();
 	rx_listener = nullptr;
       }
       quit();
       wait();
-      delete rx_recorder;
     }
 
     // Bring the whole audio-RX pipeline up:
