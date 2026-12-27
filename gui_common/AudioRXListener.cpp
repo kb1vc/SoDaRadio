@@ -57,6 +57,16 @@ namespace GUISoDa {
     // trying to avoid.  500 ms gives Qt's internal buffer plus clock
     // drift headroom; still well under FT8's slot timing budget.
     max_slack_time = 0.5;
+
+    // Instrumentation counters start at zero; the first emit interval
+    // begins now so the first stats line represents real elapsed time
+    // rather than time-since-the-clock-epoch.
+    bytes_in_total = 0;
+    bytes_out_real = 0;
+    bytes_out_silence = 0;
+    readdata_calls = 0;
+    readdata_short = 0;
+    stats_last_emit = std::chrono::steady_clock::now();
   }
 
   bool AudioRXListener::init()
@@ -135,16 +145,71 @@ namespace GUISoDa {
       status_update_count++;
     
       if(rlen > 0) {
-	bytes_sent_count += rlen;       
+	bytes_sent_count += rlen;
 	audio_cbuffer_p->put(rx_in_buf, rlen);
+	// Producer-side counter: these are the bytes that landed in the
+	// circular buffer this call.  Divide by sizeof(float) later to
+	// get samples/sec in the stats line.
+	bytes_in_total.fetch_add(rlen, std::memory_order_relaxed);
 	// send the buffer to anyone else who is listening.
 	emit(pendAudioBuffer((float*) rx_in_buf, rlen / sizeof(float)));
-	len = len - rlen; 
+	len = len - rlen;
       }
       else {
-	return; 
+	return;
       }
     }
+
+    // We're on the GUI thread here and processRXAudio is called on every
+    // socket readyRead burst, i.e. ~48 ms.  That's a fine cadence for a
+    // 5-second periodic log emit.
+    emitStatsIfDue();
+  }
+
+  void AudioRXListener::emitStatsIfDue()
+  {
+    // Snapshot the counters, compute elapsed time, and if 5 seconds have
+    // passed since the last emit, print one stats line to the Qt info
+    // log (which lands in SoDaDebug.log alongside the BaseBandRX stats
+    // and the "fallen behind" / "under-run" messages).  Counters are
+    // reset after emit so the next window measures a fresh interval.
+    using namespace std::chrono;
+    auto now = steady_clock::now();
+    double secs = duration<double>(now - stats_last_emit).count();
+    if(secs < 5.0) return;
+
+    // memory_order_relaxed is fine: these are diagnostic counters, we
+    // don't synchronise anything else against them.
+    uint64_t in_b     = bytes_in_total.exchange(0, std::memory_order_relaxed);
+    uint64_t out_r_b  = bytes_out_real.exchange(0, std::memory_order_relaxed);
+    uint64_t out_s_b  = bytes_out_silence.exchange(0, std::memory_order_relaxed);
+    uint64_t calls    = readdata_calls.exchange(0, std::memory_order_relaxed);
+    uint64_t shorts   = readdata_short.exchange(0, std::memory_order_relaxed);
+    stats_last_emit = now;
+
+    // Each audio sample is one float.  Dividing bytes/sec by 4 gives
+    // samples/sec, which is what we want to compare against the
+    // nominal 48000 S/s.  If out_real_rate is noticeably less than
+    // in_rate, Qt's sink is genuinely slower than the server's output
+    // rate and we have a clock-mismatch problem to solve next.
+    const double B_per_sample = (double) sizeof(float);
+    double in_rate     = (double) in_b    / B_per_sample / secs;
+    double out_r_rate  = (double) out_r_b / B_per_sample / secs;
+    double out_s_rate  = (double) out_s_b / B_per_sample / secs;
+    size_t cbuf_bytes  = audio_cbuffer_p->numElements();
+    double cbuf_secs   = (double)(cbuf_bytes / B_per_sample) / (double) sample_rate;
+
+    qInfo().noquote() << QString(
+      "AudioRX stats %1s: in=%2 S/s out_real=%3 S/s out_silence=%4 S/s "
+      "short_calls=%5/%6 cbuf=%7 B (%8 s)")
+      .arg(secs,       0, 'f', 2)
+      .arg(in_rate,    0, 'f', 1)
+      .arg(out_r_rate, 0, 'f', 1)
+      .arg(out_s_rate, 0, 'f', 1)
+      .arg(shorts)
+      .arg(calls)
+      .arg((qulonglong) cbuf_bytes)
+      .arg(cbuf_secs,  0, 'f', 3);
   }
 
 
@@ -212,29 +277,51 @@ namespace GUISoDa {
 
   qint64 AudioRXListener::readData(char * data, qint64 max_len)
   {
-    // Old behaviour: when the circular buffer had fewer than max_len
-    // bytes we returned max_len/4 bytes of SILENCE and left the real
-    // samples queued for later.  The idea was to keep the sink in the
-    // Active state during a brief shortfall.
+    // QAudioSink here is started in PULL mode (initAudio() below calls
+    // audio_rx_output->start(this)).  In that mode the sink uses the
+    // return value to decide whether it still has a live source:
+    //   - returning 0            -> treated as end-of-stream, sink moves
+    //                               to IdleState and STOPS calling us
+    //                               (silent dead radio, cbuffer then
+    //                               grows until the slack-flush fires)
+    //   - returning < max_len    -> short read, sink's own buffer
+    //                               under-fills and we get spurious
+    //                               Idle transitions
+    //   - returning max_len      -> normal, sink keeps pulling
     //
-    // That was actively harmful: whenever Qt asked for a chunk larger
-    // than what was buffered (easy on a Pi where the server fills the
-    // socket in ~48 ms bursts), we would hand it silence AND refuse to
-    // drain the real audio.  The backlog then grew until the >500 ms
-    // slack-time check (see max_slack_time above) triggered a destructive
-    // cleanBuffer() flush, which is exactly what produced the audible
-    // under-runs this fix targets.
+    // So we hold the invariant "always return exactly max_len bytes."
+    // Drain real audio up to min(avail, max_len), then zero-pad the
+    // rest with silence so the chunk is always complete.  A short run
+    // of silence during a shortfall is just a brief dropout; a stopped
+    // sink is a dead radio.
     //
-    // New behaviour: always return real samples -- up to max_len if we
-    // have them, the partial remainder if we have some but not enough,
-    // and 0 when truly empty.  Qt tolerates short reads; a genuine
-    // empty-buffer stall will flip the sink to Idle and audioOutError()
-    // below will restart it.  That is a legitimate under-run report,
-    // not a self-inflicted one.
+    // (The previous implementation was a half-fix: it padded with
+    // silence but also *left the real samples queued*, which starved
+    // Qt and let the circular buffer grow until cleanBuffer() nuked
+    // it.  The missing piece was draining what we had.)
     size_t avail = audio_cbuffer_p->numElements();
-    if(avail == 0) return 0;
     size_t take = (avail < (size_t)max_len) ? avail : (size_t)max_len;
-    return (qint64) audio_cbuffer_p->get(data, take);
+    qint64 got = 0;
+    if(take > 0) {
+      got = (qint64) audio_cbuffer_p->get(data, take);
+    }
+    if(got < max_len) {
+      memset(data + got, 0, max_len - got);
+    }
+
+    // Consumer-side instrumentation.  bytes_out_real is what Qt really
+    // consumed; bytes_out_silence is the padding we had to invent to
+    // keep the sink in ActiveState.  If out_silence is non-trivial in
+    // steady state, Qt is draining slower than the server produces and
+    // we have a clock-mismatch to address.
+    readdata_calls.fetch_add(1, std::memory_order_relaxed);
+    if((qint64) got < max_len) {
+      readdata_short.fetch_add(1, std::memory_order_relaxed);
+    }
+    bytes_out_real.fetch_add((uint64_t) got, std::memory_order_relaxed);
+    bytes_out_silence.fetch_add((uint64_t)(max_len - got), std::memory_order_relaxed);
+
+    return max_len;
   }
 
   qint64 AudioRXListener::bytesAvailable() const {

@@ -36,6 +36,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <QString>
 #include <QtNetwork/QtNetwork>
 
+#include <atomic>
+#include <chrono>
 #include <iostream>
 #include <fstream>
 #include <errno.h>
@@ -164,6 +166,18 @@ namespace GUISoDa {
     qint64 bytes_sent_count; 
 
     // what is the longest delay that we'll tolerate?
-    float max_slack_time; 
+    float max_slack_time;
+
+    // --- instrumentation (temporary: diagnosis of GUI-side drain rate) ---
+    // readData() runs on Qt's audio thread; processRXAudio() runs on the
+    // GUI thread.  Both update these counters, so they must be atomic.
+    // emitStats() is called from the GUI thread via processRXAudio().
+    std::atomic<uint64_t> bytes_in_total;      // bytes put into cbuffer from the socket
+    std::atomic<uint64_t> bytes_out_real;      // bytes drained by readData() as real audio
+    std::atomic<uint64_t> bytes_out_silence;   // bytes returned by readData() as silence padding
+    std::atomic<uint64_t> readdata_calls;      // total readData() invocations
+    std::atomic<uint64_t> readdata_short;      // readData() invocations where avail < max_len
+    std::chrono::steady_clock::time_point stats_last_emit;
+    void emitStatsIfDue();
   };
 }
