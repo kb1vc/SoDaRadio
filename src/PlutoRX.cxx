@@ -72,7 +72,6 @@ namespace SoDa {
     hw_buf_size  = hw_resampler->getInputBufferSize();   // samples at 2.5 MSPS
     rs_out_size  = hw_resampler->getOutputBufferSize();  // samples at 625 kSPS
 
-    hw_cf.resize(hw_buf_size);
     rs_out.resize(rs_out_size);
 
     ctx = iio_create_context_from_uri(uri.c_str());
@@ -111,9 +110,43 @@ namespace SoDa {
         self.lock());
     }
 
-    debugMsg(SoDa::Format("PlutoRX: connected to %0, hw_buf=%1 rs_out=%2 rf_buf=%3\n")
+    // Raise the Pluto-side kernel DMA ring from the libiio default of
+    // 4 buffers to 16.  Each buffer is hw_buf_size × 4 bytes at 2.5 MSPS
+    // = 480 kB; 16 × 48 ms = ~760 ms of host-stall tolerance.  On a
+    // workstation this is academic (host never stalls that long), but
+    // on a Pi 4 it absorbs the occasional scheduler/allocator hiccup
+    // that would otherwise cause ring overflow and the impulsive
+    // noise we see in IF recordings.  Must be called after
+    // iio_device_create_buffer so libiio has established its own ring
+    // and can size the Pluto-side allocation.  Any failure is logged
+    // but non-fatal; we'd rather run with the old default than refuse
+    // to start.
+    int kbuf_err = iio_device_set_kernel_buffers_count(dev, 16);
+    if (kbuf_err) {
+      debugMsg(SoDa::Format("PlutoRX: iio_device_set_kernel_buffers_count(16) failed: %0 -- continuing with libiio default\n")
+               .addI(kbuf_err));
+    }
+
+    // Pre-allocate the conversion-buffer pool.  Every element of
+    // buf_pool is a hw_buf_size-sized vector allocated exactly once
+    // here.  The refill thread pops a pointer out of free_queue,
+    // overwrites the buffer in place, and pushes the pointer onto
+    // hw_buf_queue; the consumer (downConvert) does the mirror
+    // operation.  This completely removes the 480 kB/refill
+    // allocate/free cycle that was starving the refill thread on the
+    // Pi 4.  Pointers into buf_pool stay valid because we never
+    // resize buf_pool after this init; std::vector guarantees
+    // pointer stability under those conditions.
+    buf_pool.resize(BUF_POOL_SIZE);
+    for (auto & v : buf_pool) {
+      v.assign(hw_buf_size, std::complex<float>(0.0f, 0.0f));
+      free_queue.push(&v);
+    }
+
+    debugMsg(SoDa::Format("PlutoRX: connected to %0, hw_buf=%1 rs_out=%2 rf_buf=%3 pool=%4\n")
              .addS(uri).addI((int)hw_buf_size)
-             .addI((int)rs_out_size).addI((int)rf_buf_size));
+             .addI((int)rs_out_size).addI((int)rf_buf_size)
+             .addI((int)BUF_POOL_SIZE));
 
     // Start the dedicated refill thread now that all IIO objects are ready.
     refill_running = true;
@@ -172,32 +205,54 @@ namespace SoDa {
   void PlutoRX::refillLoop()
   {
     while (refill_running) {
+      // Reserve an empty buffer from the pool first.  Blocks if the
+      // consumer hasn't returned anything yet, which is the same
+      // back-pressure behaviour the old code achieved by waiting on
+      // hw_buf_queue.size() < REFILL_QUEUE_DEPTH -- just expressed
+      // through the companion free_queue instead.
+      std::vector<std::complex<float>> * buf;
+      {
+        std::unique_lock<std::mutex> lock(refill_mutex);
+        refill_cv.wait(lock, [this] {
+          return !free_queue.empty() || !refill_running;
+        });
+        if (!refill_running) break;
+        buf = free_queue.front();
+        free_queue.pop();
+      }
+
       ssize_t nbytes = iio_buffer_refill(rxbuf);
       if (nbytes < 0) {
+        // Return the unused buffer so it isn't lost; without this the
+        // consumer would eventually time out but the pool would leak.
+        {
+          std::unique_lock<std::mutex> lock(refill_mutex);
+          free_queue.push(buf);
+        }
+        refill_cv.notify_all();
         if (refill_running)
           debugMsg(SoDa::Format("PlutoRX: refill error %0\n").addI((int)nbytes));
         break;
       }
 
-      // Convert sc16 interleaved samples → complex<float> at 2.5 MSPS.
-      std::vector<std::complex<float>> buf(hw_buf_size);
+      // Convert sc16 interleaved samples → complex<float> at 2.5 MSPS,
+      // directly into the pre-allocated pool buffer.  No allocation on
+      // this hot path -- which is the whole point of the pool.
       char    * i_ptr = (char *)iio_buffer_first(rxbuf, rx_i_chan);
       char    * q_ptr = (char *)iio_buffer_first(rxbuf, rx_q_chan);
       ptrdiff_t step  = iio_buffer_step(rxbuf);
+      auto & v = *buf;
       for (unsigned int idx = 0; idx < hw_buf_size; idx++) {
-        buf[idx] = std::complex<float>(
+        v[idx] = std::complex<float>(
           *(const int16_t *)(i_ptr + idx * step) / 32768.0f,
           *(const int16_t *)(q_ptr + idx * step) / 32768.0f);
       }
 
-      // Push onto queue; block if full so the DMA ring doesn't overflow.
-      std::unique_lock<std::mutex> lock(refill_mutex);
-      refill_cv.wait(lock, [this] {
-        return hw_buf_queue.size() < REFILL_QUEUE_DEPTH || !refill_running;
-      });
-      if (!refill_running) break;
-      hw_buf_queue.push(std::move(buf));
-      lock.unlock();
+      // Hand the pointer to the consumer.
+      {
+        std::unique_lock<std::mutex> lock(refill_mutex);
+        hw_buf_queue.push(buf);
+      }
       refill_cv.notify_one();
     }
   }
@@ -210,21 +265,40 @@ namespace SoDa {
   {
     // Pull the next converted hardware buffer from the refill thread.
     // The refill thread runs iio_buffer_refill() concurrently, so this
-    // should almost never block for more than a few milliseconds.
+    // should almost never block for more than a few milliseconds.  We
+    // get a raw pointer into buf_pool rather than ownership -- the
+    // pool owns the storage, we borrow it just long enough to feed
+    // the resampler, then return the pointer to free_queue.
+    std::vector<std::complex<float>> * hw_cf_p;
     {
       std::unique_lock<std::mutex> lock(refill_mutex);
       bool got = refill_cv.wait_for(lock, std::chrono::milliseconds(200),
                                     [this] { return !hw_buf_queue.empty(); });
       if (!got || hw_buf_queue.empty()) return false;
-      hw_cf = std::move(hw_buf_queue.front());
+      hw_cf_p = hw_buf_queue.front();
       hw_buf_queue.pop();
     }
-    refill_cv.notify_one();   // tell refill thread there is queue space
+
+    // RAII guard: return the buffer to free_queue when this function
+    // returns, no matter which path.  Keeps ownership obvious even on
+    // an exception path, and means we can early-return below without
+    // leaking the pool slot or wedging the refill thread.
+    struct PoolReturner {
+      PlutoRX * self;
+      std::vector<std::complex<float>> * p;
+      ~PoolReturner() {
+        {
+          std::unique_lock<std::mutex> lock(self->refill_mutex);
+          self->free_queue.push(p);
+        }
+        self->refill_cv.notify_one();
+      }
+    } returner{this, hw_cf_p};
 
     if (!streaming) return false;
 
     // Decimate 4:1 to 625 kSPS.
-    hw_resampler->apply(hw_cf, rs_out);
+    hw_resampler->apply(*hw_cf_p, rs_out);
 
     // Forward pre-mixer IF snapshot to the spectrogram stream.
     if (if_streaming_enabled && if_stream->subscriberCount() > 0) {

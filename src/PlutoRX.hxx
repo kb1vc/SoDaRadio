@@ -128,7 +128,6 @@ namespace SoDa {
 
     SoDa::ReSampler4to1Ptr hw_resampler;        ///< 2.5 MSPS → 625 kSPS halfband cascade
 
-    std::vector<std::complex<float>> hw_cf;     ///< current buffer from refill thread
     std::vector<std::complex<float>> rs_out;    ///< resampler output (rs_out_size)
     std::vector<std::complex<float>> accu;      ///< accumulator for 30000-sample publish
 
@@ -142,9 +141,26 @@ namespace SoDa {
     std::thread                                            refill_thread;
     std::mutex                                             refill_mutex;
     std::condition_variable                                refill_cv;
-    std::queue<std::vector<std::complex<float>>>           hw_buf_queue;
+    // Pool of pre-allocated conversion buffers, created once at init.
+    // The refill thread fills buffers in place and hands pointers to the
+    // consumer via hw_buf_queue; the consumer returns them via
+    // free_queue when done.  This eliminates the per-iteration 960 KB
+    // allocate/free that was stalling the refill thread on a Raspberry
+    // Pi 4 under allocator contention from Qt and other hot threads --
+    // such stalls let Pluto's own kernel DMA ring overflow, which
+    // produced the irregular impulses we saw in the IF recordings.
+    //
+    // Pointers into buf_pool are stable because we never resize
+    // buf_pool after init (std::vector guarantees pointer stability as
+    // long as capacity is not exceeded).
+    std::vector<std::vector<std::complex<float>>>          buf_pool;
+    std::queue<std::vector<std::complex<float>>*>          free_queue;   ///< available to fill
+    std::queue<std::vector<std::complex<float>>*>          hw_buf_queue; ///< filled, waiting for downConvert
     std::atomic<bool>                                      refill_running { false };
-    static constexpr unsigned int REFILL_QUEUE_DEPTH = 4; ///< ~192 ms of headroom
+    static constexpr unsigned int REFILL_QUEUE_DEPTH = 4; ///< ~192 ms of host-side headroom
+    // One spare buffer so the refill thread can be filling while all
+    // REFILL_QUEUE_DEPTH buffers are queued waiting for the consumer.
+    static constexpr unsigned int BUF_POOL_SIZE = REFILL_QUEUE_DEPTH + 1;
 
     std::weak_ptr<PlutoRX> self;
   };
