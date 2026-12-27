@@ -265,7 +265,12 @@ MainWindow::MainWindow(QWidget *parent, SoDa::GuiParams & params) :
   connect(ui->audioOut_cb, QOverload<int>::of(&QComboBox::currentIndexChanged),
 	  [=](int index) {
 	    int ridx = ((index >= 0) && (index < ui->audioOut_cb->count())) ? index : 0;
-	    audio_listener->getRX()->setRXDevice(ui->audioOut_cb->itemData(ridx).value<QAudioDevice>());
+	    // Route through AudioListener so the setRXDevice call is
+	    // marshalled onto the audio worker thread -- the RX
+	    // listener lives there now, and constructing the
+	    // QAudioSink from the main GUI thread would give the sink
+	    // the wrong thread affinity.
+	    audio_listener->setRXDevice(ui->audioOut_cb->itemData(ridx).value<QAudioDevice>());
 	  });
 
   // connect the TX audio server to the tx input device combobox
@@ -361,11 +366,19 @@ MainWindow::MainWindow(QWidget *parent, SoDa::GuiParams & params) :
   }
 
   qDebug().noquote() << QString("About to init audo_listener");
+  // AudioListener::init() now starts the worker QThread, moves the
+  // AudioRXListener onto it, and invokes rx_listener->init() there.
+  // When this returns, the socket is on the worker thread.
   audio_listener->init();
   if(ui->audioOut_cb->count() > 0) {
-    audio_listener->getRX()->setRXDevice(
+    // Marshal through AudioListener::setRXDevice so the QAudioSink
+    // is constructed on the worker thread (same thread as the
+    // listener that feeds it).
+    audio_listener->setRXDevice(
       ui->audioOut_cb->itemData(ui->audioOut_cb->currentIndex()).value<QAudioDevice>());
   }
+  // The worker thread was already start()-ed by AudioListener::init();
+  // calling start() again here is a no-op per QThread docs.
   qDebug().noquote() << QString("About to start audo_listener");
   audio_listener->start();
 

@@ -43,30 +43,68 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "AudioRecorder.hpp"
 
 namespace GUISoDa {
-  
-  // the event loop for audio and network ports lives in its own
-  // thread. 
+
+  // The event loop for the audio-RX socket lives in its own QThread
+  // (this class IS that QThread).  The socket readyRead -> slot
+  // handler must not share the main GUI thread, or Qt paint events
+  // will block socket reads long enough to drain the audio pipeline
+  // buffer and cause under-runs.  On a workstation the paints are
+  // cheap enough that this never shows up; on a Raspberry Pi 4 with
+  // software-rendered Qt + waterfall/spectrum displays, a single
+  // paint cycle can easily exceed the buffer depth, and every such
+  // stall produces an audible drop.
   class AudioListener : public QThread {
   public:
-    AudioListener(QObject * parent = 0, 
-		  const QString & socket_basename = "tmp", 
+    AudioListener(QObject * parent = 0,
+		  const QString & socket_basename = "tmp",
 		  unsigned int _sample_rate = AudioRXListener::DEFAULT_SAMPLE_RATE);
 
     ~AudioListener() {
       delete rx_listener;
-      delete rx_recorder; 
+      delete rx_recorder;
     }
-    
+
+    // Bring the whole audio-RX pipeline up:
+    //   1. Start the QThread's event loop (so there's something for
+    //      cross-thread invokeMethod() calls below to post to).
+    //   2. Move the AudioRXListener onto this thread.  After this,
+    //      the socket created inside rx_listener->init() will be
+    //      owned by this thread, and its readyRead signal fires its
+    //      slot here -- never on the main GUI thread.
+    //   3. Call rx_listener->init() on the new thread via a blocking
+    //      queued call, so when this function returns the socket is
+    //      connected and ready, just like before.
+    //   4. Start the recorder on the caller's thread as before.
     void init() {
-      rx_listener->init();
+      this->start();
+      rx_listener->moveToThread(this);
+      // BlockingQueuedConnection posts the call to this thread's event
+      // loop and blocks the caller until it returns, so the caller
+      // observes the same synchronous semantics as the previous
+      // direct call.  Functor form (no Q_INVOKABLE needed).
+      QMetaObject::invokeMethod(rx_listener,
+	[this]() { rx_listener->init(); },
+	Qt::BlockingQueuedConnection);
       rx_recorder->start();
+    }
+
+    // Thread-safe wrapper for rx_listener->setRXDevice().  The
+    // listener now lives on this QThread, so callers on the main GUI
+    // thread must not touch its methods directly -- doing so would
+    // construct the QAudioSink on the wrong thread.  Marshal through
+    // a queued invocation instead.  Blocking matches the old
+    // synchronous semantics expected by the GUI's device-change path.
+    void setRXDevice(const QAudioDevice & dev) {
+      QMetaObject::invokeMethod(rx_listener,
+	[this, dev]() { rx_listener->setRXDevice(dev); },
+	Qt::BlockingQueuedConnection);
     }
 
     AudioRXListener * getRX() const { return rx_listener; }
     AudioRecorder * getRec() const { return rx_recorder; }
 
   private:
-    AudioRXListener * rx_listener; 
-    AudioRecorder * rx_recorder; 
-  }; 
+    AudioRXListener * rx_listener;
+    AudioRecorder * rx_recorder;
+  };
 }
