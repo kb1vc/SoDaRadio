@@ -49,7 +49,14 @@ namespace GUISoDa {
     status_update_count = 0;
     bytes_sent_count = 0;
 
-    max_slack_time = 0.2; // 200ms starts to become a problem for FT8...
+    // Trigger the destructive cleanBuffer() flush only once the pipeline
+    // has drifted well beyond the QAudioSink's own buffer size (set to
+    // 0.25 s in initAudio() below).  200 ms was below the sink buffer,
+    // so Qt filling its own queue would trip the flush and we'd nuke
+    // audio from underneath it — causing the very underruns we were
+    // trying to avoid.  500 ms gives Qt's internal buffer plus clock
+    // drift headroom; still well under FT8's slot timing budget.
+    max_slack_time = 0.5;
   }
 
   bool AudioRXListener::init()
@@ -205,19 +212,29 @@ namespace GUISoDa {
 
   qint64 AudioRXListener::readData(char * data, qint64 max_len)
   {
+    // Old behaviour: when the circular buffer had fewer than max_len
+    // bytes we returned max_len/4 bytes of SILENCE and left the real
+    // samples queued for later.  The idea was to keep the sink in the
+    // Active state during a brief shortfall.
+    //
+    // That was actively harmful: whenever Qt asked for a chunk larger
+    // than what was buffered (easy on a Pi where the server fills the
+    // socket in ~48 ms bursts), we would hand it silence AND refuse to
+    // drain the real audio.  The backlog then grew until the >500 ms
+    // slack-time check (see max_slack_time above) triggered a destructive
+    // cleanBuffer() flush, which is exactly what produced the audible
+    // under-runs this fix targets.
+    //
+    // New behaviour: always return real samples -- up to max_len if we
+    // have them, the partial remainder if we have some but not enough,
+    // and 0 when truly empty.  Qt tolerates short reads; a genuine
+    // empty-buffer stall will flip the sink to Idle and audioOutError()
+    // below will restart it.  That is a legitimate under-run report,
+    // not a self-inflicted one.
     size_t avail = audio_cbuffer_p->numElements();
-
-    if(avail < (size_t)max_len) {
-      // Not enough audio buffered: hand the sink a short run of silence
-      // (leaving the buffered samples for the next call) so it keeps
-      // running instead of stalling.
-      qint64 fill_len = max_len >> 2;
-      memset(data, 0, fill_len);
-      return fill_len;
-    }
-    else {
-      return (qint64) audio_cbuffer_p->get(data, max_len);
-    }
+    if(avail == 0) return 0;
+    size_t take = (avail < (size_t)max_len) ? avail : (size_t)max_len;
+    return (qint64) audio_cbuffer_p->get(data, take);
   }
 
   qint64 AudioRXListener::bytesAvailable() const {
