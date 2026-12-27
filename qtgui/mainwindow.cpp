@@ -83,7 +83,14 @@ MainWindow::MainWindow(QWidget *parent, SoDa::GuiParams & params) :
 
   // setup the audio listener
   qDebug().noquote() << QString("About to start AudioListener");
-  audio_listener = new GUISoDa::AudioListener(this, QString::fromStdString(params.getServerSocketBasename()));
+  // Pass the parsed --debug level through so the AudioRX stats
+  // emit can gate itself on debug_level >= 5, matching the
+  // server-side BaseBandRX stats line routed through debugMsg(,5).
+  audio_listener = new GUISoDa::AudioListener(
+    this,
+    QString::fromStdString(params.getServerSocketBasename()),
+    GUISoDa::AudioRXListener::DEFAULT_SAMPLE_RATE,
+    params.getDebugLevel());
   qDebug().noquote() << QString("Started AudioListener");
 
   // setup the TX audio server (captures mic/virtual-device audio and ships it

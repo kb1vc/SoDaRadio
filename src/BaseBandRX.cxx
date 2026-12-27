@@ -646,17 +646,19 @@ namespace SoDa {
       }
 
       // Emit one stats line every stats_interval seconds and reset
-      // counters.  Written to stderr so it stays out of any audio or
-      // command stream.  expected_rf_per_sec is what a healthy pipeline
-      // should deliver (RF rate / RF buffer size); compare rf/s against
-      // it to spot upstream (USRPRX / UHD) underflow.
+      // counters.  Routed through debugMsg() at threshold 5 so it
+      // stays off in normal operation and only appears when the user
+      // explicitly asks for high-verbosity diagnostics via --debug 5
+      // (or higher).  expected_rf_per_sec is what a healthy pipeline
+      // should deliver (RF rate / RF buffer size); compare rf/s
+      // against it to spot upstream (USRPRX / UHD) underflow.
       auto now = std::chrono::steady_clock::now();
       if(now - stats_last_emit >= stats_interval) {
 	double secs = std::chrono::duration<double>(now - stats_last_emit).count();
 	double expected_rf_per_sec = rf_sample_rate / (double) rf_buffer_size;
-	std::cerr << SoDa::Format(
+	debugMsg(SoDa::Format(
 	  "BaseBandRX stats %0s: rf=%1 (%2/s, expect %3/s) "
-	  "drain_cap_hits=%4 max_bcount=%5 idle_sleeps=%6 null_tx=%7 cmds=%8\n")
+	  "drain_cap_hits=%4 max_bcount=%5 idle_sleeps=%6 null_tx=%7 cmds=%8")
 	  .addF(secs, 'f', 5, 2)
 	  .addU(rf_buf_count)
 	  .addF(rf_buf_count / secs, 'f', 6, 1)
@@ -665,7 +667,8 @@ namespace SoDa {
 	  .addI(max_bcount_seen)
 	  .addU(idle_sleep_count)
 	  .addU(null_tx_buf_count)
-	  .addU(cmd_count);
+	  .addU(cmd_count),
+	  5);
 	rf_buf_count = 0;
 	null_tx_buf_count = 0;
 	idle_sleep_count = 0;

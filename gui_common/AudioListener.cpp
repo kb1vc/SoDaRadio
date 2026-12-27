@@ -36,7 +36,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 namespace GUISoDa {
   AudioListener::AudioListener(QObject * parent,
 			       const QString & socket_basename,
-			       unsigned int _sample_rate) : QThread(parent) {
+			       unsigned int _sample_rate,
+			       unsigned int _debug_level) : QThread(parent) {
     // Note: rx_listener is created with a NULL parent on purpose.  If
     // we parented it to `parent` (the MainWindow) it would acquire
     // the main GUI thread's affinity, and moveToThread() in init()
@@ -44,7 +45,10 @@ namespace GUISoDa {
     // whose parent lives on the same thread you're moving it to, or
     // that has no parent).  The AudioListener destructor explicitly
     // deletes rx_listener so there's no ownership leak.
-    rx_listener = new AudioRXListener(nullptr, socket_basename, _sample_rate);
+    //
+    // _debug_level flows through to the listener's stats emit (level
+    // 5 enables the per-5s AudioRX stats line, 0 keeps it quiet).
+    rx_listener = new AudioRXListener(nullptr, socket_basename, _sample_rate, _debug_level);
     rx_recorder = new AudioRecorder(_sample_rate);
 
     // rx_recorder stays on the caller's (main GUI) thread -- its slot

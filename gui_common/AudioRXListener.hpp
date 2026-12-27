@@ -53,8 +53,13 @@ namespace GUISoDa {
 
   public:
     static const unsigned int DEFAULT_SAMPLE_RATE = 48000;
-    AudioRXListener(QObject * parent = 0, const QString & socket_basename = "tmp", 
-		    unsigned int _sample_rate = DEFAULT_SAMPLE_RATE);
+    // debug_level controls diagnostic verbosity.  The periodic
+    // AudioRX stats line (see emitStatsIfDue() in the .cpp) emits
+    // only when debug_level >= 5, matching --debug 5 on the server
+    // side.  0 is the normal, quiet, user-facing setting.
+    AudioRXListener(QObject * parent = 0, const QString & socket_basename = "tmp",
+		    unsigned int _sample_rate = DEFAULT_SAMPLE_RATE,
+		    unsigned int _debug_level = 0);
 
     ~AudioRXListener() {
       delete audio_rx_socket;
@@ -176,6 +181,11 @@ namespace GUISoDa {
 
     // what is the longest delay that we'll tolerate?
     float max_slack_time;
+
+    // Diagnostic verbosity, threaded in from the --debug command
+    // line via GuiParams through the AudioListener ctor.  Checked
+    // in emitStatsIfDue() in the .cpp.
+    unsigned int debug_level;
 
     // --- instrumentation (temporary: diagnosis of GUI-side drain rate) ---
     // readData() runs on Qt's audio thread; processRXAudio() runs on the

@@ -55,9 +55,13 @@ namespace GUISoDa {
   // stall produces an audible drop.
   class AudioListener : public QThread {
   public:
+    // _debug_level is passed straight through to the AudioRXListener
+    // so its periodic stats emit can honor --debug 5 the same way
+    // the BaseBandRX server-side stats line does.
     AudioListener(QObject * parent = 0,
 		  const QString & socket_basename = "tmp",
-		  unsigned int _sample_rate = AudioRXListener::DEFAULT_SAMPLE_RATE);
+		  unsigned int _sample_rate = AudioRXListener::DEFAULT_SAMPLE_RATE,
+		  unsigned int _debug_level = 0);
 
     ~AudioListener() {
       // The destructor must NOT block.  If the owner (MainWindow)

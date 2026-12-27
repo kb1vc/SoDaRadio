@@ -35,10 +35,13 @@
 
 namespace GUISoDa {
   
-  AudioRXListener::AudioRXListener(QObject * parent, const QString & _socket_basename, unsigned int _sample_rate) : QIODevice(parent) {
+  AudioRXListener::AudioRXListener(QObject * parent, const QString & _socket_basename, unsigned int _sample_rate, unsigned int _debug_level) : QIODevice(parent) {
     quit = false;
-    socket_basename = _socket_basename; 
-    sample_rate = _sample_rate; 
+    socket_basename = _socket_basename;
+    sample_rate = _sample_rate;
+    // Saved for emitStatsIfDue() gating (level >= 5 enables the
+    // per-5s AudioRX stats line; 0 keeps it quiet).
+    debug_level = _debug_level;
 
     // allocate a silence buffer for one second's worth of samples; 
     silence = new float[sample_rate]; 
@@ -173,6 +176,11 @@ namespace GUISoDa {
     // log (which lands in SoDaDebug.log alongside the BaseBandRX stats
     // and the "fallen behind" / "under-run" messages).  Counters are
     // reset after emit so the next window measures a fresh interval.
+    //
+    // Gated on debug_level >= 5 so the log stays clean in normal
+    // use; set --debug 5 (or higher) on the GUI command line to
+    // turn it back on when diagnosing the audio pipeline.
+    if(debug_level < 5) return;
     using namespace std::chrono;
     auto now = steady_clock::now();
     double secs = duration<double>(now - stats_last_emit).count();
