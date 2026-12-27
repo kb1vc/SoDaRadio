@@ -66,17 +66,26 @@ namespace GUISoDa {
     ~AudioListener() {
       // The destructor must NOT block.  If the owner (MainWindow)
       // called shutdown() during window-close, as it is contracted
-      // to do, the worker thread is already stopped and rx_listener
-      // has already been deleted from its own thread; the only
-      // remaining job here is to delete the main-thread-owned
-      // rx_recorder.  If shutdown() was NOT called -- a caller
+      // to do, both worker threads are already stopped, rx_listener
+      // has been deleted on its own thread, and rx_recorder's event
+      // loop has exited; the destructor's only remaining job is to
+      // reclaim memory.  If shutdown() was NOT called -- a caller
       // misuse -- flag it loudly rather than papering it over with
       // a wait() that could hang the program or self-deadlock from
-      // the wrong thread.
+      // the wrong thread.  We check both this QThread (the
+      // rx_listener's host) and rx_recorder, which is a separate
+      // QThread.
       if (isRunning()) {
 	qWarning() << "AudioListener destroyed before shutdown() -- "
 		      "owner must call audio_listener->shutdown() before "
-		      "dropping its handle.  Worker thread will leak.";
+		      "dropping its handle.  rx_listener worker thread "
+		      "will leak.";
+      }
+      if (rx_recorder && rx_recorder->isRunning()) {
+	qWarning() << "AudioListener destroyed before shutdown() -- "
+		      "rx_recorder QThread still running.  Qt will now "
+		      "emit \"QThread: Destroyed while thread is still "
+		      "running\".";
       }
       delete rx_recorder;
     }
@@ -108,6 +117,18 @@ namespace GUISoDa {
       }
       quit();
       wait();
+      // Stop the FLAC-encoding recorder too.  It's a separate
+      // QThread with the default event-loop run(), started from
+      // init(); without this, ~AudioListener's `delete rx_recorder`
+      // would destroy a still-running QThread and Qt would emit
+      // "QThread: Destroyed while thread is still running".
+      // Safe to quit/wait from here: shutdown() is called from the
+      // main thread (MainWindow::closeEvent), not from the recorder
+      // thread itself, so there is no self-deadlock risk.
+      if (rx_recorder) {
+	rx_recorder->quit();
+	rx_recorder->wait();
+      }
     }
 
     // Bring the whole audio-RX pipeline up:
