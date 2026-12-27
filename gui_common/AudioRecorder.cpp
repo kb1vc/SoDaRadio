@@ -45,8 +45,34 @@ namespace GUISoDa {
 
   AudioRecorder::~AudioRecorder()
   {
+    // Must stay non-blocking.  If the owner (AudioListener::shutdown())
+    // called AudioRecorder::shutdown() first, as the contract
+    // requires, this thread's event loop has already exited.  If
+    // not, warn loudly rather than papering it over with a wait()
+    // that could self-deadlock when called from the wrong thread;
+    // Qt will then emit its own "QThread: Destroyed while thread
+    // is still running" right after us.
+    if (isRunning()) {
+      qWarning() << "AudioRecorder destroyed before shutdown() -- "
+		    "owner must call shutdown() before dropping the "
+		    "handle.  Thread will leak.";
+    }
     finalizeFlacFile();
     delete rec_buffer;
+  }
+
+  void AudioRecorder::shutdown()
+  {
+    // Ask the event loop to exit and block until run() returns.
+    // Mirrors the AudioListener::shutdown() pattern: this method,
+    // not the destructor, owns the blocking cross-thread wait so
+    // callers never get surprised by a destructor that blocks.
+    //
+    // No-op if the thread was never start()-ed (QThread::quit on a
+    // non-running thread does nothing and wait returns true
+    // immediately), so it is also safe to call defensively.
+    quit();
+    wait();
   }
 
   void AudioRecorder::openFlacFile(const QString & fname)

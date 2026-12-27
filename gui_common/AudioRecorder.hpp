@@ -45,6 +45,16 @@ namespace GUISoDa {
     AudioRecorder(int _sample_rate);
     ~AudioRecorder();
 
+    // Explicit, bounded, caller-visible shutdown of this QThread.
+    // Call from the GUI's close path (through
+    // AudioListener::shutdown() in practice) before the recorder is
+    // destroyed.  Owns the blocking quit()+wait() so the destructor
+    // can stay non-blocking -- same pattern as AudioListener.  Safe
+    // to call from any thread other than this one; a caller that
+    // invoked it from the recorder thread itself would self-
+    // deadlock on wait().
+    void shutdown();
+
   public slots:
     // Owned by MainWindow (which reads/writes QSettings); push-only
     // from here.  Used as the parent directory of the auto-generated

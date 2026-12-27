@@ -117,17 +117,13 @@ namespace GUISoDa {
       }
       quit();
       wait();
-      // Stop the FLAC-encoding recorder too.  It's a separate
-      // QThread with the default event-loop run(), started from
-      // init(); without this, ~AudioListener's `delete rx_recorder`
-      // would destroy a still-running QThread and Qt would emit
-      // "QThread: Destroyed while thread is still running".
-      // Safe to quit/wait from here: shutdown() is called from the
-      // main thread (MainWindow::closeEvent), not from the recorder
-      // thread itself, so there is no self-deadlock risk.
+      // Delegate to the recorder's own shutdown() rather than
+      // reaching across to its quit()/wait() primitives from here.
+      // Each QThread subclass owns its lifecycle; this method just
+      // composes theirs.  Mirrors the AudioListener pattern:
+      // explicit, bounded, caller-visible teardown.
       if (rx_recorder) {
-	rx_recorder->quit();
-	rx_recorder->wait();
+	rx_recorder->shutdown();
       }
     }
 

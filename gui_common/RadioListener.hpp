@@ -176,10 +176,20 @@ namespace GUISoDa {
     float * spect_buffer; 		      
     double spect_center_freq; 				    
 			  
-  protected slots:  
+  protected slots:
     void processCmd();
     void cmdErrorHandler(QLocalSocket::LocalSocketError err) {
-      std::cerr << "Error [" << err << "]\n";
+      // PeerClosedError (enum value 1) is what we always see at
+      // shutdown when SoDaServer tears down its end of the command
+      // and spectrum sockets first.  Not worth a bare std::cerr
+      // warning -- the GUI is on its way out.  Log it quietly and
+      // reserve the stderr complaint for codes that really mean
+      // something went wrong.
+      if (err == QLocalSocket::PeerClosedError) {
+	qInfo() << "RadioListener: command/spectrum socket peer closed (server exit)";
+      } else {
+	std::cerr << "Error [" << err << "]\n";
+      }
     }
 
     void processSpectrum();

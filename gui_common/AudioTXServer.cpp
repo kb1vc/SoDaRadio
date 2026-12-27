@@ -182,7 +182,16 @@ namespace GUISoDa {
   }
 
   void AudioTXServer::audioSocketError(QLocalSocket::LocalSocketError err) {
-    std::cerr << "AudioTXServer socket error [" << err << "] on ["
-              << socket_name.toStdString() << "]\n";
+    // PeerClosedError (enum value 1) is the normal shutdown case
+    // when SoDaServer closes its end of the TX audio socket first.
+    // The GUI is on its way out; downgrade from stderr warning to
+    // an info-level log so the shutdown transcript stays clean.
+    if (err == QLocalSocket::PeerClosedError) {
+      qInfo() << "AudioTXServer: socket peer closed (server exit) on ["
+	      << socket_name << "]";
+    } else {
+      std::cerr << "AudioTXServer socket error [" << err << "] on ["
+		<< socket_name.toStdString() << "]\n";
+    }
   }
 }
