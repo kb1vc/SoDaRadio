@@ -66,16 +66,24 @@ namespace SoDa {
     // FFT-based SoDa::ReSampler — it avoids the FFTs that dominated the
     // Pluto path in profiling (apply_dit.lto_priv at ~14% of runtime).
     rf_buf_size  = params->getRFBufferSize();             // 30000
-    // EXPERIMENT (not for merge): halve the hw-buffer size so we can
+    // EXPERIMENT (not for merge): DOUBLE the hw-buffer size so we can
     // tell whether the ~20.8/sec audible click rate on Pi+Pluto
     // tracks the libiio/hardware refill boundary (in which case the
-    // click rate should double to ~41.7/sec) or stays pinned to the
+    // click rate should HALVE to ~10.4/sec) or stays pinned to the
     // 30 000-sample rx_stream publish rate (in which case it stays
     // at 20.8/sec regardless).  Must remain a multiple of 4 so each
-    // 2:1 halfband stage produces an integer count of outputs; 60 000
-    // and 15 000 both satisfy that.  Restore the original multiplier
-    // below once the diagnosis is done.
-    uint32_t sample_bufsize = uint32_t(rf_buf_size * 2.5e6 / 0.625e6 / 2);
+    // 2:1 halfband stage produces an integer count of outputs; 240 000
+    // and 60 000 both satisfy that.
+    //
+    // (An earlier attempt HALVED this to 60 000 instead, which broke
+    // the pre-mixer IF snapshot: its 15 000-sample resampler output
+    // was smaller than the spectrogram's 16 384-point FFT and
+    // generated a storm of "Input vector is shorter than FFT buffer"
+    // warnings.  Doubling sidesteps that -- 60 000 > 16 384.)
+    //
+    // Restore the original multiplier (2.5e6/0.625e6 = 4, no factor)
+    // once the diagnosis is done.
+    uint32_t sample_bufsize = uint32_t(rf_buf_size * 2.5e6 / 0.625e6 * 2);
     hw_resampler = SoDa::ReSampler4to1::make(sample_bufsize);
 
     hw_buf_size  = hw_resampler->getInputBufferSize();   // samples at 2.5 MSPS
