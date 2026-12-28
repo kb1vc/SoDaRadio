@@ -100,6 +100,25 @@ namespace SoDa {
     iio_channel_enable(rx_i_chan);
     iio_channel_enable(rx_q_chan);
 
+    // Raise the Pluto-side kernel DMA ring from the libiio default of
+    // 4 buffers to 16.  Each buffer is hw_buf_size × 4 bytes at 2.5 MSPS
+    // = 480 kB; 16 × 48 ms = ~760 ms of host-stall tolerance.  On a
+    // workstation this is academic (host never stalls that long), but
+    // on a Pi 4 it absorbs the occasional scheduler/allocator hiccup
+    // that would otherwise cause ring overflow.
+    //
+    // Must be called BEFORE iio_device_create_buffer -- the first
+    // attempt placed it afterwards and got -EBUSY ("Device or resource
+    // busy") because libiio refuses to resize the kernel ring once a
+    // buffer has been attached to the device.  Any failure is logged
+    // but non-fatal; we'd rather run with the old default than refuse
+    // to start.
+    int kbuf_err = iio_device_set_kernel_buffers_count(dev, 16);
+    if (kbuf_err) {
+      debugMsg(SoDa::Format("PlutoRX: iio_device_set_kernel_buffers_count(16) failed: %0 -- continuing with libiio default\n")
+               .addI(kbuf_err));
+    }
+
     // Non-cyclic buffer at 2.5 MSPS — sized to match the resampler's input.
     rxbuf = iio_device_create_buffer(dev, hw_buf_size, false);
     if (!rxbuf) {
@@ -108,23 +127,6 @@ namespace SoDa {
         SoDa::Format("PlutoRX: failed to create IIO RX buffer (size=%0)\n")
           .addI((int)hw_buf_size),
         self.lock());
-    }
-
-    // Raise the Pluto-side kernel DMA ring from the libiio default of
-    // 4 buffers to 16.  Each buffer is hw_buf_size × 4 bytes at 2.5 MSPS
-    // = 480 kB; 16 × 48 ms = ~760 ms of host-stall tolerance.  On a
-    // workstation this is academic (host never stalls that long), but
-    // on a Pi 4 it absorbs the occasional scheduler/allocator hiccup
-    // that would otherwise cause ring overflow and the impulsive
-    // noise we see in IF recordings.  Must be called after
-    // iio_device_create_buffer so libiio has established its own ring
-    // and can size the Pluto-side allocation.  Any failure is logged
-    // but non-fatal; we'd rather run with the old default than refuse
-    // to start.
-    int kbuf_err = iio_device_set_kernel_buffers_count(dev, 16);
-    if (kbuf_err) {
-      debugMsg(SoDa::Format("PlutoRX: iio_device_set_kernel_buffers_count(16) failed: %0 -- continuing with libiio default\n")
-               .addI(kbuf_err));
     }
 
     // Pre-allocate the conversion-buffer pool.  Every element of
