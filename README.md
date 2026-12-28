@@ -32,6 +32,54 @@ the github pages at https://kb1vc.github.io/SoDaRadio/
 Packages for Ubuntu and Fedora are available somewhere near the github
 page.
 
+## A Note on ADALM-Pluto Self-EMI
+
+The ADALM-Pluto is a very capable SDR for its price, but it has a
+well-known hardware limitation that is worth calling out before you
+spend time chasing it as a SoDaRadio bug: **the Pluto is a strong
+RF emitter in the VHF range** (roughly 150–200 MHz).  Harmonics of
+the AD9361's sample clock and the USB 2.0 high-speed signaling
+chain combine with poor RF shielding in the stock case and USB
+cable to make the whole Pluto assembly act as an unintended
+low-power transmitter whenever it is powered and streaming.
+
+Symptoms you may hear (and we spent a full investigation
+confirming are *not* a SoDaRadio software fault):
+
+- Loud clicking or buzzing on NBFM in the 150–170 MHz range,
+  especially pronounced at specific channels (e.g. the NOAA
+  weather frequencies around 162.400).
+- Noise floor rising noticeably the moment the Pluto is plugged
+  in, rising again when SoDaRadio starts streaming it.
+- The same noise visible to *another* radio tuned to the same
+  band, even when that radio is many feet away and on its own
+  antenna — because the noise is being radiated by the Pluto
+  itself, not injected by the host DSP.
+- The noise does NOT change frequency when you retune the Pluto,
+  because it is determined by the Pluto's internal clocking, not
+  by the LO.
+
+Mitigations (in roughly increasing order of effort):
+
+1. **Snap ferrite chokes on the USB cable**, one at each end.
+   The USB cable is the dominant radiator; killing common-mode
+   current on it removes most of the radiated field.
+2. **Short, well-shielded USB cable** rather than the stock one.
+3. **Physical separation** between the Pluto and the antenna --
+   even half a metre helps.
+4. **Common-mode choke on the antenna feedline**, to stop EMI
+   coming back in through the coax shield.
+5. **Metal enclosure** for the Pluto with proper RF gasketing.
+   Several ham-community designs exist (search "Pluto metal case
+   EMI").  Reductions of 20–30 dB are routinely reported.
+
+None of these are fixable in software -- the signal is being
+produced by the Pluto hardware, outside anything SoDaRadio
+touches.  See `doc/pi4_audio_investigation.md` for the full
+diagnostic trail that led to this conclusion, including a
+two-radio experiment (B200 on one host, Pluto on another) that
+localised the emissions to the Pluto's own case and cable.
+
 ## Getting the Program(s)
 
 ### Install From a Kit

@@ -368,6 +368,128 @@ compare with a `ReSampler4to1` snapshot (publish the resampler's raw
 output before the NCO, if feasible) to localise the mod-4000
 periodicity to one side or the other of the NCO.
 
+### 8.5 USB pure-tone test (`AFUSB.flac` + `IFUSB.cf` at 144.16143)
+
+Switched to a cleaner probe: an external interferer providing a
+stable tone at 144.16143 MHz, USB-demodulated.  Hoped to see the
+mod-4000 artifact directly in the audio around the tone.
+
+- Audio: 795 Hz tone, strong carrier, clean background initially
+  but with a faint persistent clicking the user could hear.
+- IQ: `|z| > 10x median` dropped to 0.000 % (!).  **The IF stream
+  is essentially clean at 144 MHz.**  mod-* ratios all `nan` (no
+  impulses to cluster).
+- Audio spectrum: sidebands at every multiple of 20.83 Hz around
+  the tone (-39 dB at ±20.83, -32 dB at ±104), shape of a sharp
+  impulse train at the buffer-publish rate.
+- Phase-fold at 48 ms: ensemble-average peak 0.003 at sample
+  1887 of 2304.  First look convinced me there was a smooth
+  per-buffer transient; a proper comparison against the pure-noise
+  expectation showed the "peak" was consistent with Gaussian
+  noise, not a deterministic feature.  I was over-interpreting a
+  noise peak.  **No real per-buffer periodic artifact strong
+  enough to be audible.**  The 20.83 Hz sidebands I'd got excited
+  about were below the local noise floor around the tone.
+
+### 8.6 Short-time spectrogram found the clicks
+
+Energy above 1.5 kHz (above the tone's immediate neighbourhood),
+in 11 ms windows, Pluto vs USRP control:
+
+|                              | Pluto      | USRP      |
+|------------------------------|------------|-----------|
+| HF median                    | 2.3e-5     | 1.3e-4    |
+| HF max                       | 2.0e-4     | 3.6e-4    |
+| max / median                 | **8.9**    | 2.9       |
+| bursts > 5 x median          | **167/3888 (4.3 %)** | 0 / 3888  |
+
+So the Pluto audio has ~**16 brief (~2.7 ms) HF-energy bursts per
+second**; USRP has **none**.  The bursts are quasi-periodic
+(spacing median 45 ms, std/mean 0.72) and spectrally shaped as a
+filter ring-out (energy peaked below 2.5 kHz, 43 dB down by 3 kHz)
+rather than sharp impulses.  Interpretation at that point: a brief
+sample-level disturbance in the IF being amplified by the FM /
+audio filter cascade into audible clicks.
+
+I spent several more experiments at this level: halving the
+hw_buf_size (broke the IF snapshot path), doubling it (lost the
+environmental tone, muddling the result), disabling the three
+AD9361 self-calibration trackers (no change), lowering RX gain
+substantially (no change).  Every one of those suspects got
+eliminated, and the clicks stayed.
+
+### 8.7 The user's two-radio experiment -- and the answer
+
+The user then ran the experiment that pinned the mechanism down,
+outside SoDaRadio entirely.  Setup:
+
+- **USRP B200 on the Raspberry Pi, Pluto on the Mac.**
+- Both tuned to 162.426 MHz USB.
+- The B200 and Pluto were on separate RF chains, separate hosts,
+  separate antennas.
+
+Observations, in order:
+
+1. B200 on Pi alone: quiet background hiss.
+2. Pluto plugged into the Mac USB (not yet mounted): B200's
+   background noise went up a notch.
+3. Pluto enumerated and appeared as a Finder mount point:
+   B200's background noise rose again.
+4. Started SoDaRadio on the Mac against the Pluto: **B200 noise
+   rose further, and the B200 started audibly clicking on its
+   own antenna.**  The same clicks were audible on the Mac
+   directly from the Pluto.
+5. Retuning the Pluto to different frequencies did not change
+   the clicks on the B200.
+6. Retuning the **B200** to 144 MHz with the Pluto left at
+   162.426 made the B200 clicks disappear.
+
+That is a complete diagnosis.  The clicks are **radiated RF
+emissions from the Pluto's own case and USB cable**, landing in
+the 160–170 MHz band because of the AD9361 clock-tree harmonics
+and USB 2.0 high-speed signaling.  They are audible to *any*
+receiver that is tuned into that band, including the Pluto's own
+receiver on the same cable.  Pluto has a reputation for this
+exact failure mode in the amateur community; it is why metal
+enclosures and ferrite chokes on the USB cable are standard
+mitigations.
+
+**None of this is addressable in SoDaRadio software.**  Every
+host-side DSP suspect we chased (resampler state, NCO phase,
+tracker steps, buffer boundaries, heap churn, FM median filter,
+gain compression) was downstream of the actual emitter.  The
+instrumentation and the earlier fixes to PlutoRX (preallocation
+pool, deeper kernel buffer ring, EBUSY ordering, the shutdown /
+threading cleanups) are all still good -- they removed real
+adjacent issues -- but they do not and cannot reach a radiated
+EMI problem on the device itself.
+
+### 8.8 What landed and what did not
+
+Landed on `raspberry_pi_port`, all genuinely useful independent
+of the EMI story:
+
+- `7aad4c7` PlutoRX: preallocation pool + initial `iio_device_set_kernel_buffers_count` attempt
+- `04e2c37` PlutoRX: fix EBUSY ordering for kernel_buffers_count
+- `e7e9ca7` PlutoCtrl: env-controlled toggles for the three AD9361 trackers
+  (`SODA_PLUTO_BB_DC_TRACKING`, `SODA_PLUTO_QUAD_TRACKING`,
+  `SODA_PLUTO_RF_DC_TRACKING`) -- useful diagnostic plumbing to keep.
+- `b002e55` reverted the two temporary hw_buf_size experiments.
+
+Documentation:
+
+- An EMI warning section was added to `README.md` -- so the next
+  user who hears clicking on Pluto in the VHF band finds the
+  explanation and the hardware mitigations before they go looking
+  for a software bug.
+
+The impulse-counter instrumentation in `BaseBandRX` and
+`AudioRXListener`, and the `Version.hxx` accessor split, and the
+AudioListener/Recorder shutdown-pattern cleanups, and the
+mainwindow.hpp forward-declaration sweep -- all unrelated to the
+Pluto EMI but all real improvements -- are already in place from
+earlier sections.
+
 ## Patterns worth noting for next time
 
 - **Instrument before guessing.**  The two counters we added
@@ -387,3 +509,14 @@ periodicity to one side or the other of the NCO.
   and the USB-interrupt latency) have a much tighter envelope than a
   desktop.  Fixes aimed at the mechanism (not the symptom) on Pi tend
   to be free wins on the workstation too.
+- **Not every audio problem is a software problem.**  The last two
+  days of the Pluto hunt chased a radiated-EMI symptom through ten
+  different software suspects.  A single ten-minute two-radio
+  experiment -- Pluto on one host, B200 on another, listen to each
+  other -- would have localised the problem to the Pluto hardware
+  in one sitting.  When the Pi-vs-workstation test *doesn't* cleanly
+  implicate the host side (clicks worse on Mac than Pi; same code
+  path on both), the next question to ask is "is the signal source
+  itself part of the physics of the problem?" -- long before
+  investigating the Nth DSP block.  A cross-radio experiment is
+  cheap and definitive.
