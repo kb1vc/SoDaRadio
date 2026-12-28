@@ -219,6 +219,155 @@ Proposed fix (two small changes, not yet implemented):
 
 Harmless on the workstation; targeted at the Pi mechanism.
 
+### 8.1 First-attempt result (commit `7aad4c7`)
+
+Implemented both changes.  Captured a fresh `IFAudio2.cf` + `AFAudio2.flac`
+pair on the Pi at the same 162.400 MHz NBFM setup.
+
+Startup log on the Pi showed:
+
+```
+PlutoRX: iio_device_set_kernel_buffers_count(16) failed: -16 -- continuing with libiio default
+PlutoRX: connected to ip:192.168.2.1, hw_buf=120000 rs_out=30000 rf_buf=30000 pool=5
+```
+
+- `pool=5` confirms the preallocation pool is active.
+- `-16` is `-EBUSY`.  `iio_device_set_kernel_buffers_count` must be
+  called *before* `iio_device_create_buffer()`; libiio refuses to
+  resize the kernel ring once a buffer is attached.  My ordering
+  was wrong.  Deeper DMA ring never took effect.
+
+Measured outcome with just the pool in place:
+
+| metric                       | before        | after (pool only) |
+|------------------------------|---------------|-------------------|
+| audio DC offset              | +0.126        | +0.136            |
+| audio peak clipping          | 0.37 %        | 0.25 %            |
+| audio RMS                    | 0.184         | 0.188             |
+| IQ \|z\| > 10x median        | 1.64 %        | 1.39 %            |
+| IQ \|z\| > 20x median        | 0.31 %        | 0.91 %            |
+| audible symptom              | same          | same              |
+
+The pool removed heap churn (the "impulse rate drops to near zero"
+prediction).  It did not.  **Heap-churn was not the dominant cause.**
+
+### 8.2 The periodic signature
+
+Running the IQ-impulse analysis against position-modulo various
+candidate periods revealed a sharp structural clue:
+
+```
+Impulse-position mod analysis (max/mean ratio, 1.0 = uniform):
+  mod 4   : 1.02     mod 8    : 1.02
+  mod 16  : 1.05     mod 32   : 1.09
+  mod 64  : 1.12     mod 7500 : 3.43
+  mod 30000 : 8.24   mod 120000: 21.97
+```
+
+Impulses are **not random**.  They cluster strongly at
+`mod rf_buf_size (30000)` and `mod hw_buf_size (120000)` -- the
+buffer-chunk boundaries -- and inside each 30 000-sample chunk the
+positions show a visible ~4000-sample periodicity (peaks near
+`mod 4000 = 500`, valleys near `mod 4000 = 1750`).  At 625 kS/s that
+period is 6.4 ms (156.25 Hz).
+
+Host-scheduler / allocator jitter would produce random positions.
+The structured period says the artifact is **code-triggered**, either
+in PlutoRX, in the `ReSampler4to1` cascade, or in the IF NCO.
+
+### 8.3 Fixed the EBUSY ordering (commit `04e2c37`)
+
+Moved `iio_device_set_kernel_buffers_count(dev, 16)` to *before*
+`iio_device_create_buffer()`.  Deeper ring will now actually
+activate; the next IF capture will tell us whether it has any
+effect.  Expectation given the structured signature in 8.2: little
+to none, but worth confirming so we can either rule the ring out
+or claim a partial win.
+
+### 8.4 Second-attempt result (`IFAudio3.cf` + `AFAudio3.flac` after `04e2c37`)
+
+Startup log confirms both halves of the fix are active (no EBUSY).
+
+| metric                       | Audio1    | Audio2 (pool only) | Audio3 (pool + ring) |
+|------------------------------|-----------|--------------------|----------------------|
+| audio DC                     | +0.126    | +0.136             | +0.136               |
+| audio clipping               | 0.37 %    | 0.25 %             | 0.37 %               |
+| above-3kHz / total RMS       | 0.51      | --                 | 0.52                 |
+| IQ \|z\| > 10x median        | 1.64 %    | 1.39 %             | 2.51 %               |
+| IQ \|z\| > 20x median        | 0.31 %    | 0.91 %             | 1.66 %               |
+| mod-30000 max/mean (IQ idx)  | 8.24      | 8.24               | **3.67**             |
+| mod-120000 max/mean          | 21.97     | 21.97              | **12.59**            |
+
+The structural buffer-boundary clustering dropped substantially
+(mod-30000 8.24 -> 3.67, mod-120000 21.97 -> 12.59) -- so the
+deeper DMA ring *is* doing something: part of the periodic
+impulses were overflow-correlated.  But absolute impulse rate rose
+(probably different RF noise conditions at capture time), and the
+audio is indistinguishable.  Audio DC and noise/signal ratio are
+unchanged.  **Audibly no better.**
+
+### 8.5 The surviving signature
+
+Inspection of the surviving impulses in `IFAudio3.cf`:
+
+- **Chunk boundaries themselves are clean.**  Samples at the exact
+  publish boundaries (positions 29999, 30000, 30001, ... ,
+  n*30000 ± 3) are small (|z| < 0.002), well below the impulse
+  threshold.  No seam-join artifact.  The clustering at mod-30000
+  / mod-120000 is from positions *inside* each chunk, not at
+  edges.
+- **FFT of the mod-30000 position histogram** shows the dominant
+  spatial frequency is `k=15` (period 2000 samples, 3.2 ms,
+  312 Hz), with a strong `k=30` harmonic (period 1000) and lesser
+  components at `k=5` (6000) and `k=4` (7500).  The periodicity is
+  not a single sharp pulse per cycle -- the histogram varies
+  smoothly across the chunk.
+- 2000 output samples == 8000 input samples == 3.2 ms.  Does not
+  line up with USB-2 bulk-packet size (128 samples at 2.5 MS/s),
+  USB microframes (125 us == 312 samples), or any resampler block
+  I can see (filter lengths are 19 and 55 taps; state carry is
+  N-1).  Does not line up with `rf_buf_size` (30000) or
+  `hw_buf_size` (120000) either.
+
+Pending clarifying question to the user before further code work:
+is the audio DC offset present with the antenna disconnected (so
+no real signal), and does it move with the tuned frequency?  That
+tells us whether it is a frequency-offset artifact (TCXO drift
+beating with a fixed NCO) or a code-side bias (demod
+rectification of impulses).
+
+### 8.4 Remaining suspects (open)
+
+Given the mod-4000 / mod-30000 / mod-120000 periodicity, the bug is
+inside the Pluto-specific DSP chain.  USRP B200 (which uses
+`BaseBandRX` + audio in exactly the same way but skips the 4:1
+resampler entirely) is clean.  USRP N3xx would use the same
+`ReSampler4to1` as Pluto but has not been tested on this Pi -- it
+would be a clean A/B for whether the resampler is implicated.
+
+Remaining suspects, ordered by how close they are to the signature:
+
+- `ReSampler4to1` filter-state preservation at the 120 000-sample
+  call boundary (`src/ReSampler4to1.cxx:166-169` carries `state_size`
+  tail samples forward; a bug here would produce a transient at a
+  predictable offset into each hw buffer).
+- `QuadratureOscillator::mulBuffer()` NCO advance
+  (`src/QuadratureOscillator.cxx:131-132` renormalises once per
+  buffer; any arithmetic edge there is also a "once per hw-buffer"
+  artifact).
+- The `accu` accumulator in `PlutoRX::downConvert()`
+  (`src/PlutoRX.cxx:accu`): resampler output is pushed in, chunks of
+  30 000 are drained to `rx_stream`.  If `rs_out` ever delivered an
+  off-by-one count relative to `rf_buf_size`, the chunk boundary
+  would walk, which is consistent with a visible structure inside
+  the published chunk.
+
+Next experiment: take an IF capture with the `04e2c37` build running
+and confirm whether the deeper ring moves the needle.  If not,
+compare with a `ReSampler4to1` snapshot (publish the resampler's raw
+output before the NCO, if feasible) to localise the mod-4000
+periodicity to one side or the other of the NCO.
+
 ## Patterns worth noting for next time
 
 - **Instrument before guessing.**  The two counters we added

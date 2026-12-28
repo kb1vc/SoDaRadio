@@ -68,17 +68,7 @@ namespace SoDa {
      * @return the exception string
      */
     std::string Exception::toString() const {
-      if(thrower != NULL) {
-	return SoDa::Format("SoDa Object [%0] threw exception [%1]\n")
-	  .addS(thrower->getObjName())
-	  .addS(reason)
-	  .str();
-      }
-      else {
-	return SoDa::Format("Unknown SoDa Object threw exception [%0]\n")
-	  .addS(reason)
-	  .str();
-      }
+      return reason; 
     }
 
     /**
@@ -86,14 +76,23 @@ namespace SoDa {
      * @return a pointer to a c_str buffer (suitable for generic exception handling.)
      */
     const char * Exception::what() const noexcept {
-      return toString().c_str();
+      return reason.c_str();
     }
     
     std::string Exception::wrapInTime(const std::string & msg) {
-      return SoDa::Format("%0 %1")
+      std::string objname;
+      if(thrower == nullptr) {
+	objname = "?";
+      }
+      else {
+	objname = thrower->getObjName();
+      }
+
+      return SoDa::Format("%0 Soda Object [%1] %2")
 	.addTD(std::string("%d-%m-%Y %H-$M-$S"),
 	      true)
 	.addS(msg)
+	.addS(objname)
 	.str()
 	;
     }
