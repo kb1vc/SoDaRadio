@@ -32,8 +32,6 @@
 #include <SoDa/Format.hxx>
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>   // getenv for the AD9361 tracker-toggle env vars
-#include <cstring>   // strcmp
 #include <sys/time.h>
 
 namespace SoDa {
@@ -129,40 +127,9 @@ namespace SoDa {
     // prior run turned them off.
     iio_channel_attr_write(rx_phy_chan, "gain_control_mode",        "manual");
     iio_channel_attr_write(rx_phy_chan, "rf_port_select",           "A_BALANCED");
-
-    // AD9361 self-calibration trackers.  Each is a slow on-chip
-    // control loop that periodically nudges internal correction
-    // registers to compensate for DC leakage / IQ imbalance drift.
-    // Normally desirable, but each nudge is a step in the IQ output
-    // -- a candidate source for the audible per-event clicking seen
-    // on Pluto at certain LO frequencies.  Toggle each independently
-    // via env var so the user can bisect without rebuilding:
-    //
-    //   SODA_PLUTO_BB_DC_TRACKING   bb_dc_offset_tracking_en   default 1
-    //   SODA_PLUTO_QUAD_TRACKING    quadrature_tracking_en     default 1
-    //   SODA_PLUTO_RF_DC_TRACKING   rf_dc_offset_tracking_en   default 1
-    //
-    // Accepted values are the strings "0" and "1".  Anything else
-    // falls back to the default so a typo doesn't silently change
-    // behaviour.
-    auto trackerFromEnv = [](const char * env_name, const char * dflt) {
-      const char * v = std::getenv(env_name);
-      if (v && (std::strcmp(v, "0") == 0 || std::strcmp(v, "1") == 0)) return v;
-      return dflt;
-    };
-    const char * bb_dc = trackerFromEnv("SODA_PLUTO_BB_DC_TRACKING", "1");
-    const char * quad  = trackerFromEnv("SODA_PLUTO_QUAD_TRACKING",  "1");
-    const char * rf_dc = trackerFromEnv("SODA_PLUTO_RF_DC_TRACKING", "1");
-    iio_channel_attr_write(rx_phy_chan, "bb_dc_offset_tracking_en", bb_dc);
-    iio_channel_attr_write(rx_phy_chan, "quadrature_tracking_en",   quad);
-    iio_channel_attr_write(rx_phy_chan, "rf_dc_offset_tracking_en", rf_dc);
-    debugMsg(SoDa::Format(
-      "PlutoCtrl: AD9361 trackers bb_dc=%0 quadrature=%1 rf_dc=%2"
-      "  (source: bb_dc=%3 quad=%4 rf_dc=%5)")
-      .addS(bb_dc).addS(quad).addS(rf_dc)
-      .addS(std::getenv("SODA_PLUTO_BB_DC_TRACKING") ? "env" : "default")
-      .addS(std::getenv("SODA_PLUTO_QUAD_TRACKING")  ? "env" : "default")
-      .addS(std::getenv("SODA_PLUTO_RF_DC_TRACKING") ? "env" : "default"));
+    iio_channel_attr_write(rx_phy_chan, "bb_dc_offset_tracking_en", "1");
+    iio_channel_attr_write(rx_phy_chan, "quadrature_tracking_en",   "1");
+    iio_channel_attr_write(rx_phy_chan, "rf_dc_offset_tracking_en", "1");
 
     // TX path.  Restore the A port (the Pluto's only physical TX SMA) and
     // mute TX at startup (maximum attenuation = minimum power).
